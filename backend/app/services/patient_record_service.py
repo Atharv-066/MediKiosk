@@ -1,13 +1,22 @@
 from typing import Any
-from uuid import uuid4
-from datetime import datetime, timezone
+import hashlib
 import json
 
 from app.database import get_db
+from app.services.clinical_validation_service import validate_ocr_text
+from app.utils.timeutil import to_iso
+
+
+class DocumentNotReadyError(Exception):
+    """A doctor tried to verify a document before OCR and patient confirmation."""
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return to_iso()
+
+
+def _text_digest(text: str | None) -> str:
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
 
 def _json_load(value: Any, default: Any) -> Any:
@@ -22,6 +31,78 @@ def _json_load(value: Any, default: Any) -> Any:
 
 def _row_to_dict(row) -> dict[str, Any]:
     return dict(row)
+
+
+def _current(rows) -> list[dict[str, Any]]:
+    return [dict(row) for row in rows if not row["superseded_at"]]
+
+
+def _superseded(rows) -> list[dict[str, Any]]:
+    return [dict(row) for row in rows if row["superseded_at"]]
+
+
+def document_workflow_status(document: dict[str, Any]) -> dict[str, Any]:
+    """The five document states, kept separate (never one generic 'verified').
+
+    uploaded -> ocr_processed -> patient_reviewed -> patient_confirmed -> doctor_verified
+    A patient confirming the text is not a doctor's clinical verification.
+    """
+    review = document.get("doctor_review")
+    if isinstance(review, str):
+        review = _json_load(review, {})
+    review = review or {}
+    doctor_verified = bool(document.get("verified")) and not review.get("stale")
+    return {
+        "uploaded": {"done": True, "at": document.get("uploaded_at")},
+        "ocr_processed": {
+            "done": document.get("ocr_status") == "completed",
+            "failed": document.get("ocr_status") == "failed",
+            "at": document.get("ocr_updated_at"),
+        },
+        "patient_reviewed": {"done": document.get("patient_review_text") is not None, "at": None},
+        "patient_confirmed": {
+            "done": bool(document.get("patient_confirmed")),
+            "at": document.get("patient_confirmed_at"),
+        },
+        "doctor_verified": {
+            "done": doctor_verified,
+            "at": review.get("reviewed_at") if doctor_verified else None,
+            "doctor_id": review.get("doctor_id") if doctor_verified else None,
+        },
+    }
+
+
+HISTORY_TABLES = {
+    "medical_history": "medical_history",
+    "surgery_history": "surgery_history",
+    "medications": "medications",
+    "allergies": "allergies",
+}
+
+
+def correct_history_entry(patient_id: str, kind: str, entry_id: int, new_text: str) -> dict[str, Any] | None:
+    """Replace one history entry by superseding it: the old text and timestamps stay stored."""
+    table = HISTORY_TABLES.get(kind)
+    text = (new_text or "").strip()
+    if table is None or not text:
+        raise ValueError("A valid history category and non-empty text are required.")
+    with get_db() as connection:
+        old = connection.execute(
+            f"SELECT id, category, superseded_at FROM {table} WHERE id = ? AND patient_id = ?", (entry_id, patient_id)
+        ).fetchone()
+        if old is None:
+            return None
+        if old["superseded_at"]:
+            raise ValueError("This entry has already been corrected.")
+        now = _now()
+        cursor = connection.execute(
+            f"INSERT INTO {table} (patient_id, text, recorded_at, source, category) VALUES (?, ?, ?, 'patient', ?)",
+            (patient_id, text, now, old["category"]),
+        )
+        connection.execute(
+            f"UPDATE {table} SET superseded_at = ?, superseded_by = ? WHERE id = ?", (now, cursor.lastrowid, entry_id)
+        )
+    return _build_patient_record(patient_id)
 
 
 def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
@@ -42,7 +123,7 @@ def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
 
         medical_history_rows = cursor.execute(
             """
-            SELECT text, recorded_at, source
+            SELECT id, text, recorded_at, source, category, superseded_at, superseded_by
             FROM medical_history
             WHERE patient_id = ?
             ORDER BY id ASC
@@ -52,7 +133,7 @@ def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
 
         surgery_history_rows = cursor.execute(
             """
-            SELECT text, recorded_at, source
+            SELECT id, text, recorded_at, source, category, superseded_at, superseded_by
             FROM surgery_history
             WHERE patient_id = ?
             ORDER BY id ASC
@@ -62,7 +143,7 @@ def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
 
         medication_rows = cursor.execute(
             """
-            SELECT text, recorded_at, source
+            SELECT id, text, recorded_at, source, category, superseded_at, superseded_by
             FROM medications
             WHERE patient_id = ?
             ORDER BY id ASC
@@ -72,7 +153,7 @@ def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
 
         allergy_rows = cursor.execute(
             """
-            SELECT text, recorded_at, source
+            SELECT id, text, recorded_at, source, category, superseded_at, superseded_by
             FROM allergies
             WHERE patient_id = ?
             ORDER BY id ASC
@@ -98,7 +179,10 @@ def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
                 clinical_validation,
                 doctor_review,
                 ocr_updated_at,
-                validation_updated_at
+                validation_updated_at,
+                patient_review_text,
+                patient_confirmed,
+                patient_confirmed_at
             FROM documents
             WHERE patient_id = ?
             ORDER BY uploaded_at ASC
@@ -128,7 +212,9 @@ def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
     for row in document_rows:
         document = _row_to_dict(row)
 
+        document["workflow_status"] = document_workflow_status(document)
         document["verified"] = bool(document["verified"])
+        document["patient_confirmed"] = bool(document.get("patient_confirmed", 0))
 
         document["clinical_validation"] = _json_load(
             document["clinical_validation"],
@@ -177,18 +263,17 @@ def _build_patient_record(patient_id: str) -> dict[str, Any] | None:
             "age": patient["age"],
             "sex": patient["sex"],
         },
-        "medical_history": [
-            dict(row) for row in medical_history_rows
-        ],
-        "surgery_history": [
-            dict(row) for row in surgery_history_rows
-        ],
-        "medications": [
-            dict(row) for row in medication_rows
-        ],
-        "allergies": [
-            dict(row) for row in allergy_rows
-        ],
+        "medical_history": _current(medical_history_rows),
+        "surgery_history": _current(surgery_history_rows),
+        "medications": _current(medication_rows),
+        "allergies": _current(allergy_rows),
+        # Earlier values replaced by a patient correction (kept, never deleted).
+        "previous_values": {
+            "medical_history": _superseded(medical_history_rows),
+            "surgery_history": _superseded(surgery_history_rows),
+            "medications": _superseded(medication_rows),
+            "allergies": _superseded(allergy_rows),
+        },
         "documents": documents,
         "visits": visits,
         "created_at": patient["created_at"],
@@ -541,9 +626,12 @@ def add_document(
                 clinical_validation,
                 doctor_review,
                 ocr_updated_at,
-                validation_updated_at
+                validation_updated_at,
+                patient_review_text,
+                patient_confirmed,
+                patient_confirmed_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 document["document_id"],
@@ -573,9 +661,77 @@ def add_document(
                 else None,
                 document.get("ocr_updated_at"),
                 document.get("validation_updated_at"),
+                document.get("patient_review_text"),
+                1 if document.get("patient_confirmed", False) else 0,
+                document.get("patient_confirmed_at"),
             ),
         )
 
+    return _build_patient_record(patient_id)
+
+
+def review_patient_document(
+    patient_id: str,
+    document_id: str,
+    review_text: str,
+    confirmed: bool,
+) -> dict[str, Any] | None:
+    """Store the patient-reviewed text separately from the raw OCR text.
+
+    * ``ocr_text`` (raw OCR output) is never touched here.
+    * Any change to the reviewed text, or withdrawing confirmation, clears a
+      previous doctor verification: a doctor verifies the *patient-confirmed*
+      version, so a different version needs a fresh verification.
+    * When confirming, clinical-validation warnings are recomputed on the
+      confirmed text so the doctor reviews warnings for that exact version.
+    """
+    with get_db() as connection:
+        cursor = connection.cursor()
+        existing = cursor.execute(
+            """SELECT patient_review_text, patient_confirmed, verified, clinical_validation,
+                      doctor_review
+               FROM documents WHERE document_id = ? AND patient_id = ?""",
+            (document_id, patient_id),
+        ).fetchone()
+        if existing is None:
+            return None
+
+        text_changed = (existing["patient_review_text"] or "") != review_text
+        was_confirmed = bool(existing["patient_confirmed"])
+        reset_verification = bool(existing["verified"]) and (
+            text_changed or (was_confirmed and not confirmed)
+        )
+
+        clinical_validation = existing["clinical_validation"]
+        if confirmed and (text_changed or not was_confirmed):
+            validation = validate_ocr_text(review_text)
+            validation["validated_text"] = "patient_confirmed"
+            clinical_validation = json.dumps(validation, ensure_ascii=False)
+
+        doctor_review = existing["doctor_review"]
+        if reset_verification and doctor_review:
+            review = _json_load(doctor_review, {}) or {}
+            review["stale"] = True
+            doctor_review = json.dumps(review, ensure_ascii=False)
+
+        cursor.execute(
+            """UPDATE documents
+               SET patient_review_text = ?, patient_confirmed = ?, patient_confirmed_at = ?,
+                   verified = ?, clinical_validation = ?, doctor_review = ?,
+                   validation_updated_at = ?
+               WHERE document_id = ? AND patient_id = ?""",
+            (
+                review_text,
+                1 if confirmed else 0,
+                _now() if confirmed else None,
+                0 if reset_verification else (1 if existing["verified"] else 0),
+                clinical_validation,
+                doctor_review,
+                _now(),
+                document_id,
+                patient_id,
+            ),
+        )
     return _build_patient_record(patient_id)
 
 
@@ -660,7 +816,7 @@ def review_document(
 
         row = cursor.execute(
             """
-            SELECT clinical_validation
+            SELECT clinical_validation, ocr_status, patient_confirmed, patient_review_text
             FROM documents
             WHERE
                 document_id = ?
@@ -674,6 +830,16 @@ def review_document(
 
         if row is None:
             return None
+
+        if verified:
+            if row["ocr_status"] != "completed":
+                raise DocumentNotReadyError(
+                    "OCR has not completed for this document, so it cannot be verified."
+                )
+            if not row["patient_confirmed"] or not (row["patient_review_text"] or "").strip():
+                raise DocumentNotReadyError(
+                    "The patient has not confirmed the extracted text, so it cannot be verified."
+                )
 
         clinical_validation = _json_load(
             row["clinical_validation"],
@@ -698,6 +864,8 @@ def review_document(
             "verified": verified,
             "notes": notes,
             "reviewed_at": _now(),
+            # Binds the verification to the exact patient-confirmed text.
+            "reviewed_text_sha256": _text_digest(row["patient_review_text"]) if verified else None,
         }
 
         cursor.execute(

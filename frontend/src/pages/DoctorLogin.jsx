@@ -22,6 +22,7 @@ function DoctorLogin({ onLogin, onBack }) {
     onLogin({
       doctorId: doctorId.trim(),
       name: "Dr. Demo",
+      pin: password.trim(),
     });
   }
 
@@ -38,7 +39,7 @@ function DoctorLogin({ onLogin, onBack }) {
         </div>
 
         <div className="header-security">
-          🔒 Secure Clinical Portal
+          Demo Clinical Portal
         </div>
       </div>
 
@@ -97,7 +98,7 @@ function DoctorLogin({ onLogin, onBack }) {
 
             <div>
               <h2>Doctor Sign In</h2>
-              <p>Access your secure clinical workspace.</p>
+              <p>Access the hackathon demonstration workspace.</p>
             </div>
           </div>
 
@@ -122,7 +123,7 @@ function DoctorLogin({ onLogin, onBack }) {
             <div className="form-group">
               <div className="password-label">
                 <label htmlFor="doctorPassword">
-                  Password
+                  Demo Password (not validated)
                 </label>
 
                 <button
@@ -143,7 +144,7 @@ function DoctorLogin({ onLogin, onBack }) {
                     ? "text"
                     : "password"
                 }
-                placeholder="Enter your password"
+                placeholder="Enter any demo value"
                 value={password}
                 onChange={(event) =>
                   setPassword(event.target.value)
@@ -184,7 +185,7 @@ function DoctorLogin({ onLogin, onBack }) {
               type="submit"
               className="primary-button full-width"
             >
-              🔐 Secure Login →
+              Continue in Demo Mode →
             </button>
           </form>
 
@@ -192,12 +193,9 @@ function DoctorLogin({ onLogin, onBack }) {
             <div>🛡️</div>
 
             <div>
-              <strong>Authorized Access Only</strong>
+              <strong>Demonstration Access</strong>
               <p>
-                This portal is intended for authorized
-                healthcare professionals. All clinical
-                actions should be performed according to
-                hospital policies.
+                This hackathon portal demonstrates doctor-side case review. The demo login does not verify professional credentials; do not use it for real clinical care.
               </p>
             </div>
           </div>
@@ -223,7 +221,7 @@ function DoctorLogin({ onLogin, onBack }) {
       </div>
 
       <div className="portal-footer">
-        <span>🔒 Secure Clinical Environment</span>
+        <span>Demo Clinical Environment</span>
         <span>•</span>
         <span>Role-Based Access</span>
         <span>•</span>

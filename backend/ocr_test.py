@@ -1,7 +1,10 @@
+"""Manual OCR smoke test for the sample image (run from anywhere)."""
+
+from pathlib import Path
+
 from app.services.ocr_service import extract_text_from_image
 
-
-IMAGE_PATH = r"ocr_test\test.png"
+IMAGE_PATH = Path(__file__).resolve().parent / "ocr_test" / "test.png"
 
 
 try:

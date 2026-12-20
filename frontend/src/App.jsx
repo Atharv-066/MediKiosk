@@ -1,19 +1,25 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import "./App.css";
 
 import PatientLogin from "./pages/PatientLogin";
 import DoctorLogin from "./pages/DoctorLogin";
+import AdminLogin from "./pages/AdminLogin";
+import AdminPortalScreen from "./screens/AdminPortalScreen";
+import DoctorWorkspaceScreen from "./screens/DoctorWorkspaceScreen";
+import InstantOpdScreen from "./screens/InstantOpdScreen";
+import MedicalProfileScreen from "./screens/MedicalProfileScreen";
 
-const API = "http://127.0.0.1:8000";
+import ConsentScreen from "./screens/ConsentScreen";
+import PatientConsentScreen from "./screens/PatientConsentScreen";
+import InterviewScreen from "./screens/InterviewScreen";
+import LanguageScreen from "./screens/LanguageScreen";
+import PatientDetailsScreen from "./screens/PatientDetailsScreen";
+import PatientPortalScreen from "./screens/PatientPortalScreen";
+import WelcomeScreen from "./screens/WelcomeScreen";
 
-const languages = [
-  ["English", "English"],
-  ["Hindi", "हिन्दी"],
-  ["Marathi", "मराठी"],
-  ["Tamil", "தமிழ்"],
-  ["Telugu", "తెలుగు"],
-  ["Bengali", "বাংলা"],
-];
+import { API, apiFetch, clearSession, getAccessToken, saveSession } from "./api/client";
+
+import { speechCodeFor } from "./utils/speech";
 
 function App() {
   const [screen, setScreen] = useState("language");
@@ -23,6 +29,10 @@ function App() {
 
   const [patientUser, setPatientUser] = useState(null);
   const [doctorUser, setDoctorUser] = useState(null);
+  const [adminUser, setAdminUser] = useState(null);
+  const [skippable, setSkippable] = useState(false);
+  const [, setLoginIntent] = useState("");
+  const [liveFlags, setLiveFlags] = useState([]);
 
   const [name, setName] = useState("");
   const [age, setAge] = useState("");
@@ -40,27 +50,30 @@ function App() {
   const [speaking, setSpeaking] = useState(false);
   const [completed, setCompleted] = useState(false);
 
-const [doctorCases, setDoctorCases] = useState([]);
-const [loadingDoctorCases, setLoadingDoctorCases] = useState(false);
-const [selectedCase, setSelectedCase] = useState(null);
+const [, setSelectedCase] = useState(null);
 
-const [redFlagResult, setRedFlagResult] = useState(null);
+const [, setRedFlagResult] = useState(null);
 const [checkingRedFlags, setCheckingRedFlags] = useState(false);
 
 const [patientRecord, setPatientRecord] = useState(null);
-  const [loadingPatientRecord, setLoadingPatientRecord] = useState(false);
-  const [recordSaving, setRecordSaving] = useState(false);
 
-  const [doctorAssessment, setDoctorAssessment] = useState({
-    diagnosis: "",
-    procedure: "",
-    treatment: "",
-    notes: "",
-    follow_up: "",
-  });
-  const [savingDoctorAssessment, setSavingDoctorAssessment] = useState(false);
-  const [documentReviewNotes, setDocumentReviewNotes] = useState({});
-  const [verifyingDocumentId, setVerifyingDocumentId] = useState("");
+  const [loadingPatientRecord, setLoadingPatientRecord] = useState(false);
+  const [selectedDocumentFile, setSelectedDocumentFile] = useState(null);
+  const [selectedDocumentType, setSelectedDocumentType] = useState("Prescription");
+  const [uploadingDocument, setUploadingDocument] = useState(false);
+  const [documentUploadError, setDocumentUploadError] = useState("");
+  const [documentReviewTexts, setDocumentReviewTexts] = useState({});
+  const [confirmingDocumentId, setConfirmingDocumentId] = useState("");
+  const [, setPatientAccessRequests] = useState([]);
+  const [patientHistoryIntakes, setPatientHistoryIntakes] = useState([]);
+  const [, setLoadingAccessRequests] = useState(false);
+  const [completedHistorySessionId, setCompletedHistorySessionId] = useState("");
+  const [, setOpdSubmissionMessage] = useState("");
+  const [opdSubmittedSessionId, setOpdSubmittedSessionId] = useState("");
+  const [, setHistoryAccessRequest] = useState(null);
+  const [, setHistoryAccessStatus] = useState(null);
+  const [historySummary, setHistorySummary] = useState(null);
+  const [recordSaving, setRecordSaving] = useState(false);
 
   const [medicalHistoryInput, setMedicalHistoryInput] = useState("");
 
@@ -70,18 +83,7 @@ const [patientRecord, setPatientRecord] = useState(null);
 
   const [allergyInput, setAllergyInput] = useState("");
 
-  function speechCode() {
-    const codes = {
-      English: "en-IN",
-      Hindi: "hi-IN",
-      Marathi: "mr-IN",
-      Tamil: "ta-IN",
-      Telugu: "te-IN",
-      Bengali: "bn-IN",
-    };
-
-    return codes[language] || "en-IN";
-  }
+  const speechCode = () => speechCodeFor(language);
 
 function speak(text) {
   if (!text || !window.speechSynthesis) {
@@ -97,11 +99,6 @@ function speak(text) {
   const speakNow = () => {
     const voices = synth.getVoices();
 
-    console.log("TTS language:", languageCode);
-    console.log(
-      "Available voices:",
-      voices.map((voice) => `${voice.name} — ${voice.lang}`)
-    );
 
     let matchingVoice = voices.find(
       (voice) => voice.lang.toLowerCase() === languageCode.toLowerCase()
@@ -124,7 +121,6 @@ function speak(text) {
 
     if (matchingVoice) {
       message.voice = matchingVoice;
-      console.log("Selected TTS voice:", matchingVoice.name);
     } else {
       console.warn(
         `No voice found for ${languageCode}. Browser will use its default voice.`
@@ -132,12 +128,10 @@ function speak(text) {
     }
 
     message.onstart = () => {
-      console.log("TTS started:", text);
       setSpeaking(true);
     };
 
     message.onend = () => {
-      console.log("TTS finished");
       setSpeaking(false);
     };
 
@@ -159,6 +153,19 @@ function speak(text) {
     });
   }
 }
+
+useEffect(() => {
+  const expiresAt = historySummary?.access_expires_at;
+  if (!expiresAt) return undefined;
+  // Math.max(..., 0): an already-expired approval clears on the next tick.
+  const delay = Math.max(new Date(expiresAt).getTime() - Date.now(), 0);
+  const timeoutId = window.setTimeout(() => {
+    setHistorySummary(null);
+    setPatientRecord(null);
+    setHistoryAccessStatus("expired");
+  }, delay);
+  return () => window.clearTimeout(timeoutId);
+}, [historySummary]);
 
 useEffect(() => {
   if (screen !== "interview" || completed) {
@@ -189,13 +196,17 @@ useEffect(() => {
   return () => {
     cancelled = true;
   };
+// speak/translateQuestion are re-created every render; listing them would re-speak constantly.
+// eslint-disable-next-line react-hooks/exhaustive-deps
 }, [screen, question, completed, language]);
 
   useEffect(() => {
     if (screen !== "interview" && window.speechSynthesis) {
       window.speechSynthesis.cancel();
-      setSpeaking(false);
+      const timeoutId = window.setTimeout(() => setSpeaking(false), 0);
+      return () => window.clearTimeout(timeoutId);
     }
+    return undefined;
   }, [screen]);
 
   async function translateQuestion(text) {
@@ -204,7 +215,7 @@ useEffect(() => {
     }
 
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API}/api/v1/translation/translate`,
         {
           method: "POST",
@@ -243,7 +254,7 @@ useEffect(() => {
   try {
     setLoading(true);
 
-    const response = await fetch(`${API}/api/v1/sessions`, {
+    const response = await apiFetch(`${API}/api/v1/sessions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -260,7 +271,13 @@ useEffect(() => {
 
     const data = await response.json();
 
-    console.log("Patient session created:", data);
+    const consentResponse = await apiFetch(`${API}/api/v1/sessions/${encodeURIComponent(data.session_id)}/consent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ purposes: ["patient_history_intake", "safety_screening", "patient_review_before_optional_opd_submission"] }),
+    });
+    if (!consentResponse.ok) throw new Error("Your intake consent could not be recorded.");
+
 
     setSessionId(data.session_id);
     setScreen("patient");
@@ -309,8 +326,8 @@ async function startInterview() {
     // 1. Save patient information to the session
     // -----------------------------------------
 
-    const sessionResponse = await fetch(
-      `${API}/api/v1/sessions/${sessionId}/patient`,
+    const sessionResponse = await apiFetch(
+      `${API}/api/v1/sessions/${encodeURIComponent(sessionId)}/patient`,
       {
         method: "PATCH",
         headers: {
@@ -330,19 +347,14 @@ async function startInterview() {
       );
     }
 
-    const sessionData = await sessionResponse.json();
-
-    console.log(
-      "Patient information saved to session:",
-      sessionData
-    );
+    await sessionResponse.json(); // consume the body; the patient record below is the source of truth
 
     // -----------------------------------------
     // 2. Save patient information to the
     //    permanent clinical record
     // -----------------------------------------
 
-    const recordResponse = await fetch(
+    const recordResponse = await apiFetch(
       `${API}/api/v1/patients/${encodeURIComponent(
         patientId
       )}/identity`,
@@ -367,10 +379,6 @@ async function startInterview() {
 
     const updatedRecord = await recordResponse.json();
 
-    console.log(
-      "Patient clinical record updated:",
-      updatedRecord
-    );
 
     // Update frontend copy of the clinical record
     setPatientRecord(updatedRecord);
@@ -385,6 +393,10 @@ async function startInterview() {
     setAnswer("");
     setAnswers({});
     setRedFlagResult(null);
+    // A new Instant OPD consultation always starts clean: nothing from a previous one is carried over.
+    setComplaint("");
+    setLiveFlags([]);
+    setSkippable(false);
 
     // -----------------------------------------
     // 4. Continue to clinical interview
@@ -409,7 +421,7 @@ async function startInterview() {
     try {
       setLoading(true);
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${API}/api/v1/interview/next-question`,
         {
           method: "POST",
@@ -429,7 +441,6 @@ async function startInterview() {
 
       const data = await response.json();
 
-      console.log("Adaptive engine:", data);
 
       if (data.completed === true) {
   if (window.speechSynthesis) {
@@ -442,8 +453,8 @@ async function startInterview() {
   setAnswer("");
 
   try {
-    const completeResponse = await fetch(
-      `${API}/api/v1/sessions/${sessionId}/complete`,
+    const completeResponse = await apiFetch(
+      `${API}/api/v1/sessions/${encodeURIComponent(sessionId)}/complete`,
       {
         method: "POST",
       }
@@ -454,10 +465,14 @@ async function startInterview() {
     }
 
     const completedSession = await completeResponse.json();
+    if (completedSession.history_saved !== true) {
+      throw new Error("History completion was acknowledged, but the saved history could not be confirmed.");
+    }
 
-    console.log("Completed MediKiosk session:", completedSession);
 
+    setCompletedHistorySessionId(sessionId);
     setCompleted(true);
+    await loadPatientHistoryIntakes(patientUser?.patientId);
 
     await checkRedFlags();
   } catch (error) {
@@ -475,6 +490,7 @@ async function startInterview() {
 
       setQuestion(translatedQuestion);
       setField(data.field || "");
+      setSkippable(Boolean(data.skippable));
       setAnswer("");
     } catch (error) {
       console.error(error);
@@ -492,8 +508,8 @@ async function startInterview() {
     try {
       setCheckingRedFlags(true);
 
-      const response = await fetch(
-        `${API}/api/v1/sessions/${sessionId}/red-flags`
+      const response = await apiFetch(
+        `${API}/api/v1/sessions/${encodeURIComponent(sessionId)}/red-flags`
       );
 
       if (!response.ok) {
@@ -502,7 +518,6 @@ async function startInterview() {
 
       const data = await response.json();
 
-      console.log("Red-flag assessment:", data);
 
       setRedFlagResult(data);
     } catch (error) {
@@ -521,6 +536,18 @@ async function startInterview() {
   }
 
 
+  // Emergency warnings are shown as soon as an answer is saved, not at the end of the interview.
+  async function refreshLiveFlags() {
+    try {
+      const response = await apiFetch(`${API}/api/v1/sessions/${encodeURIComponent(sessionId)}/red-flags`);
+      if (!response.ok) return;
+      const data = await response.json();
+      setLiveFlags(data.risk_flags || []);
+    } catch {
+      // The end-of-interview screening still runs; a transient failure here must not block the patient.
+    }
+  }
+
   async function submitComplaint() {
     if (!complaint.trim()) {
       alert("Please enter your main symptom or problem.");
@@ -530,8 +557,8 @@ async function startInterview() {
     try {
       setLoading(true);
 
-      const response = await fetch(
-        `${API}/api/v1/sessions/${sessionId}`,
+      const response = await apiFetch(
+        `${API}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
         {
           method: "PATCH",
           headers: {
@@ -550,6 +577,7 @@ async function startInterview() {
       const emptyAnswers = {};
 
       setAnswers(emptyAnswers);
+      refreshLiveFlags();
 
       await nextQuestion(emptyAnswers);
     } catch (error) {
@@ -560,22 +588,27 @@ async function startInterview() {
     }
   }
 
-  async function submitAnswer() {
-    if (!answer.trim()) {
-      alert("Please provide an answer.");
+  // `skipValue` is passed by the "Skip this question" button; it is stored as an explicit
+  // "skipped" marker so it is never mistaken for a real answer such as "no".
+  async function submitAnswer(skipValue) {
+    const skipping = typeof skipValue === "string";
+    const answerToSave = skipping ? skipValue : answer;
+
+    if (!answerToSave.trim()) {
+      alert("Please provide an answer, or skip this question.");
       return;
     }
 
     const newAnswers = {
       ...answers,
-      [field]: answer,
+      [field]: answerToSave,
     };
 
     try {
       setLoading(true);
 
-      const response = await fetch(
-        `${API}/api/v1/sessions/${sessionId}`,
+      const response = await apiFetch(
+        `${API}/api/v1/sessions/${encodeURIComponent(sessionId)}`,
         {
           method: "PATCH",
           headers: {
@@ -583,7 +616,7 @@ async function startInterview() {
           },
           body: JSON.stringify({
             field,
-            answer,
+            answer: answerToSave,
           }),
         }
       );
@@ -593,6 +626,7 @@ async function startInterview() {
       }
 
       setAnswers(newAnswers);
+      refreshLiveFlags();
 
       await nextQuestion(newAnswers);
     } catch (error) {
@@ -747,48 +781,9 @@ function recordVoiceInput(setter) {
   }
 }
 
-  function formatFieldName(key) {
-    return key
-      .replaceAll("_", " ")
-      .replace(/\b\w/g, (letter) => letter.toUpperCase());
-  }
 
-  function startNewPatient() {
-    if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-
-    setScreen("language");
-
-    setLanguage("");
-    setSessionId("");
-
-    setPatientUser(null);
-    setDoctorUser(null);
-
-    setName("");
-    setAge("");
-    setSex("");
-
-    setComplaint("");
-    setQuestion("");
-    setField("");
-    setAnswer("");
-    setAnswers({});
-
-    setLoading(false);
-    setListening(false);
-    setSpeaking(false);
-    setCompleted(false);
-
-    setRedFlagResult(null);
-    setCheckingRedFlags(false);
-  }
 
   async function handlePatientLogin(user) {
-  setPatientUser(user);
-  setName(user.name || "");
-
   const patientId = user.patientId?.trim();
 
   if (!patientId) {
@@ -797,9 +792,22 @@ function recordVoiceInput(setter) {
   }
 
   try {
+    const authResponse = await apiFetch(`${API}/api/v1/auth/demo-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "patient", identifier: patientId, pin: user.pin || null }),
+    });
+    if (!authResponse.ok) {
+      const failure = await authResponse.json().catch(() => ({}));
+      throw new Error(failure.detail || "Patient demo sign-in failed.");
+    }
+    const authData = await authResponse.json();
+    saveSession(authData.access_token, authData.identity);
+    setPatientUser(user);
+    setName(user.name || "");
     setLoadingPatientRecord(true);
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API}/api/v1/patients/${encodeURIComponent(patientId)}`
     );
 
@@ -807,7 +815,6 @@ function recordVoiceInput(setter) {
       // Existing clinical record found
       const data = await response.json();
 
-      console.log("Existing patient clinical record:", data);
 
       setPatientRecord(data);
 
@@ -826,11 +833,8 @@ function recordVoiceInput(setter) {
       }
     } else if (response.status === 404) {
       // No record exists yet, so create a new one
-      console.log(
-        "No clinical record found. Creating a new patient record..."
-      );
 
-      const createResponse = await fetch(
+      const createResponse = await apiFetch(
         `${API}/api/v1/patients/${encodeURIComponent(patientId)}`,
         {
           method: "POST",
@@ -853,7 +857,6 @@ function recordVoiceInput(setter) {
 
       const newRecord = await createResponse.json();
 
-      console.log("New patient clinical record created:", newRecord);
 
       setPatientRecord(newRecord);
     } else {
@@ -862,18 +865,86 @@ function recordVoiceInput(setter) {
       );
     }
 
-    setScreen("patientPortal");
+    await loadPatientAccessRequests(patientId);
+    await loadPatientHistoryIntakes(patientId);
+    setScreen("patientGeneralConsent");
   } catch (error) {
     console.error(
       "Patient clinical record error:",
       error
     );
 
-    alert(
-      "Could not load the patient clinical record. Please try again."
-    );
+    alert(error.message || "Could not load the patient clinical record. Please try again.");
   } finally {
     setLoadingPatientRecord(false);
+  }
+}
+
+async function savePatientProfile() {
+  const patientId = patientUser?.patientId?.trim();
+  const trimmedName = name.trim();
+  const numericAge = Number(age);
+
+  if (!patientId) {
+    alert("Patient ID is missing. Please log in again.");
+    return;
+  }
+
+  if (!trimmedName) {
+    alert("Please enter your full name.");
+    return;
+  }
+
+  if (
+    age === "" ||
+    !Number.isInteger(numericAge) ||
+    numericAge < 0 ||
+    numericAge > 150
+  ) {
+    alert("Please enter a valid age.");
+    return;
+  }
+
+  if (!sex) {
+    alert("Please select your sex.");
+    return;
+  }
+
+  try {
+    setLoading(true);
+
+    const response = await apiFetch(
+      `${API}/api/v1/patients/${encodeURIComponent(patientId)}/identity`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: trimmedName,
+          age: numericAge,
+          sex,
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      throw new Error("Could not save your patient information.");
+    }
+
+    const updatedRecord = await response.json();
+
+    setPatientRecord(updatedRecord);
+    setName(trimmedName);
+    setAge(String(numericAge));
+
+    setLoginIntent("");
+    setScreen("patientPortal");
+  } catch (error) {
+    console.error("Patient profile save error:", error);
+    alert(error.message || "Could not save your profile.");
+  } finally {
+    setLoading(false);
   }
 }
 
@@ -893,7 +964,7 @@ async function saveMedicalHistory() {
   try {
     setRecordSaving(true);
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API}/api/v1/patients/${encodeURIComponent(
         patientId
       )}/medical-history`,
@@ -916,10 +987,6 @@ async function saveMedicalHistory() {
 
     const updatedRecord = await response.json();
 
-    console.log(
-      "Medical history saved:",
-      updatedRecord
-    );
 
     setPatientRecord(updatedRecord);
     setMedicalHistoryInput("");
@@ -953,7 +1020,7 @@ async function saveSurgeryHistory() {
   try {
     setRecordSaving(true);
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API}/api/v1/patients/${encodeURIComponent(
         patientId
       )}/surgery-history`,
@@ -976,10 +1043,6 @@ async function saveSurgeryHistory() {
 
     const updatedRecord = await response.json();
 
-    console.log(
-      "Surgery history saved:",
-      updatedRecord
-    );
 
     setPatientRecord(updatedRecord);
     setSurgeryHistoryInput("");
@@ -1013,7 +1076,7 @@ async function saveMedication() {
   try {
     setRecordSaving(true);
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API}/api/v1/patients/${encodeURIComponent(
         patientId
       )}/medications`,
@@ -1034,10 +1097,6 @@ async function saveMedication() {
 
     const updatedRecord = await response.json();
 
-    console.log(
-      "Medication saved:",
-      updatedRecord
-    );
 
     setPatientRecord(updatedRecord);
     setMedicationInput("");
@@ -1071,7 +1130,7 @@ async function saveAllergy() {
   try {
     setRecordSaving(true);
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${API}/api/v1/patients/${encodeURIComponent(
         patientId
       )}/allergies`,
@@ -1092,10 +1151,6 @@ async function saveAllergy() {
 
     const updatedRecord = await response.json();
 
-    console.log(
-      "Allergy saved:",
-      updatedRecord
-    );
 
     setPatientRecord(updatedRecord);
     setAllergyInput("");
@@ -1112,272 +1167,197 @@ async function saveAllergy() {
     setRecordSaving(false);
   }
 }
+  async function loadPatientHistoryIntakes(patientId = patientUser?.patientId) {
+    const normalizedPatientId = patientId?.trim();
+    if (!normalizedPatientId) return [];
+    try {
+      const response = await apiFetch(`${API}/api/v1/patients/${encodeURIComponent(normalizedPatientId)}/history-intakes`);
+      if (!response.ok) throw new Error("Could not load completed history intakes.");
+      const data = await response.json();
+      const intakes = data.history_intakes || [];
+      setPatientHistoryIntakes(intakes);
+      const latestPending = intakes.find((item) => item.status === "history_completed");
+      setCompletedHistorySessionId(latestPending?.intake_id || "");
+      return intakes;
+    } catch (error) {
+      console.error("Completed history loading error:", error);
+      setPatientHistoryIntakes([]);
+      return [];
+    }
+  }
+
+  function chooseHistoryForOpd(intake) {
+    setCompletedHistorySessionId(intake.intake_id);
+    setSessionId(intake.intake_id);
+    setComplaint(intake.chief_complaint || "");
+    setAnswers(intake.answers || {});
+    setName(intake.patient_snapshot?.name || name);
+    if (intake.patient_snapshot?.age !== undefined && intake.patient_snapshot?.age !== null) setAge(String(intake.patient_snapshot.age));
+    setSex(intake.patient_snapshot?.sex || sex);
+    setCompleted(true);
+    setOpdSubmissionMessage("");
+    setScreen("opdReview");
+  }
+
+  async function loadPatientAccessRequests(patientId = patientUser?.patientId) {
+    const normalizedPatientId = patientId?.trim();
+    if (!normalizedPatientId) return;
+    try {
+      setLoadingAccessRequests(true);
+      const response = await apiFetch(`${API}/api/v1/patients/${encodeURIComponent(normalizedPatientId)}/access-requests`);
+      if (!response.ok) throw new Error("Could not load history access requests.");
+      const data = await response.json();
+      setPatientAccessRequests(data.requests || []);
+    } catch (error) {
+      console.error("History access request loading error:", error);
+      setPatientAccessRequests([]);
+    } finally {
+      setLoadingAccessRequests(false);
+    }
+  }
+
+  async function reloadPatientRecord() {
+    const patientId = patientUser?.patientId?.trim();
+    if (!patientId) return;
+    try {
+      const response = await apiFetch(`${API}/api/v1/patients/${encodeURIComponent(patientId)}`);
+      if (response.ok) setPatientRecord(await response.json());
+    } catch (error) {
+      console.error("Could not refresh the patient record:", error);
+    }
+  }
+
+  async function uploadMedicalDocument() {
+    const patientId = patientUser?.patientId?.trim();
+    if (!patientId) {
+      setDocumentUploadError("Please sign in to your patient account first.");
+      return;
+    }
+    if (!selectedDocumentFile) {
+      setDocumentUploadError("Choose a PDF, PNG, JPG or JPEG file first.");
+      return;
+    }
+    if (selectedDocumentFile.size > 10 * 1024 * 1024) {
+      setDocumentUploadError("The maximum file size is 10 MB.");
+      return;
+    }
+    const formData = new FormData();
+    formData.append("file", selectedDocumentFile);
+    formData.append("document_type", selectedDocumentType);
+    formData.append("language", language || "English");
+    try {
+      setUploadingDocument(true);
+      setDocumentUploadError("");
+      const response = await apiFetch(`${API}/api/v1/patients/${encodeURIComponent(patientId)}/documents`, {
+        method: "POST",
+        body: formData,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.detail || "The document could not be uploaded.");
+      }
+      const recordResponse = await apiFetch(`${API}/api/v1/patients/${encodeURIComponent(patientId)}`);
+      if (!recordResponse.ok) throw new Error("The document was uploaded, but the record could not be refreshed.");
+      const record = await recordResponse.json();
+      setPatientRecord(record);
+      setSelectedDocumentFile(null);
+      const fileInput = document.getElementById("patient-medical-document");
+      if (fileInput) fileInput.value = "";
+      if (data.document?.ocr_status === "failed") {
+        setDocumentUploadError("The document was saved, but OCR could not read it. Check that Tesseract and, for PDFs, Poppler are installed and configured.");
+      }
+    } catch (error) {
+      console.error("Medical document upload error:", error);
+      setDocumentUploadError(error.message || "Could not upload the document. Please try again.");
+    } finally {
+      setUploadingDocument(false);
+    }
+  }
+
+  async function confirmPatientDocument(documentId) {
+    const patientId = patientUser?.patientId?.trim();
+    const document = patientRecord?.documents?.find((item) => item.document_id === documentId);
+    const reviewText = documentReviewTexts[documentId] ?? document?.patient_review_text ?? document?.ocr_text ?? "";
+    if (!patientId || !documentId) return;
+    try {
+      setConfirmingDocumentId(documentId);
+      const response = await apiFetch(`${API}/api/v1/patients/${encodeURIComponent(patientId)}/documents/${encodeURIComponent(documentId)}/patient-review`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ review_text: reviewText, confirmed: true }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail || "Could not save your document review.");
+      const recordResponse = await apiFetch(`${API}/api/v1/patients/${encodeURIComponent(patientId)}`);
+      if (!recordResponse.ok) throw new Error("Your review was saved, but the document list could not be refreshed.");
+      setPatientRecord(await recordResponse.json());
+    } catch (error) {
+      alert(error.message || "Could not confirm this document.");
+    } finally {
+      setConfirmingDocumentId("");
+    }
+  }
+
+
+
+
+
+
   async function handleDoctorLogin(user) {
-  setDoctorUser(user);
-  setScreen("doctorDashboard");
-
-  try {
-    setLoadingDoctorCases(true);
-
-    const response = await fetch(
-      `${API}/api/v1/sessions/doctor/queue`
-    );
-
-    if (!response.ok) {
-      throw new Error("Could not load doctor queue");
-    }
-
-    const data = await response.json();
-
-    console.log("Doctor queue:", data);
-
-    setDoctorCases(data.cases || []);
-  } catch (error) {
-    console.error("Doctor queue error:", error);
-
-    setDoctorCases([]);
-
-    alert("Could not load the doctor patient queue.");
-  } finally {
-    setLoadingDoctorCases(false);
-  }
-}
-
-  async function openDoctorCase(patientCase) {
-  const caseInReview = {
-    ...patientCase,
-    status:
-      patientCase.status === "waiting"
-        ? "in_review"
-        : patientCase.status,
-  };
-
-  setSelectedCase(caseInReview);
-
-  setDoctorCases((currentCases) =>
-    currentCases.map((currentCase) =>
-      currentCase.session_id === caseInReview.session_id
-        ? caseInReview
-        : currentCase
-    )
-  );
-
-  setRedFlagResult(null);
-  setPatientRecord(null);
-  setDoctorAssessment({
-    diagnosis: "",
-    procedure: "",
-    treatment: "",
-    notes: "",
-    follow_up: "",
-  });
-  setDocumentReviewNotes({});
-  setScreen("doctorCaseReview");
-
-  try {
-    // -----------------------------------------
-    // 1. Load patient's permanent clinical record
-    // -----------------------------------------
-
-    const patientId = caseInReview.patient_id?.trim();
-
-    if (patientId) {
-      const patientResponse = await fetch(
-        `${API}/api/v1/patients/${encodeURIComponent(
-          patientId
-        )}`
-      );
-
-      if (patientResponse.ok) {
-        const patientData = await patientResponse.json();
-
-        console.log(
-          "Doctor loaded patient clinical record:",
-          patientData
-        );
-
-        setPatientRecord(patientData);
-
-        const currentVisit = patientData.visits?.find(
-          (visit) => visit.visit_id === caseInReview.session_id
-        );
-
-        if (currentVisit?.doctor_assessment) {
-          setDoctorAssessment({
-            diagnosis: currentVisit.doctor_assessment.diagnosis || "",
-            procedure: currentVisit.doctor_assessment.procedure || "",
-            treatment: currentVisit.doctor_assessment.treatment || "",
-            notes: currentVisit.doctor_assessment.notes || "",
-            follow_up: currentVisit.doctor_assessment.follow_up || "",
-          });
-        }
-      } else if (patientResponse.status === 404) {
-        console.log(
-          "No permanent clinical record found for this patient."
-        );
-      } else {
-        throw new Error(
-          "Could not load patient clinical record."
-        );
-      }
-    }
-
-    // -----------------------------------------
-    // 2. Load red-flag assessment
-    // -----------------------------------------
-
-    const response = await fetch(
-      `${API}/api/v1/sessions/${caseInReview.session_id}/red-flags`
-    );
-
-    if (!response.ok) {
-      throw new Error("Red-flag check failed");
-    }
-
-    const data = await response.json();
-
-    console.log(
-      "Doctor case red-flag assessment:",
-      data
-    );
-
-    setRedFlagResult(data);
-  } catch (error) {
-    console.error(
-      "Doctor case loading error:",
-      error
-    );
-
-    setRedFlagResult({
-      has_red_flags: false,
-      urgency: "unknown",
-      message:
-        "Urgency assessment could not be loaded for this case.",
-      flags: [],
-    });
-  }
-}
-
-  async function verifyDocument(documentId) {
-    const patientId = selectedCase?.patient_id?.trim();
-
-    if (!patientId || !documentId) {
-      alert("The patient record or document is missing.");
-      return;
-    }
-
     try {
-      setVerifyingDocumentId(documentId);
-
-      const response = await fetch(
-        `${API}/api/v1/patients/${encodeURIComponent(
-          patientId
-        )}/documents/${encodeURIComponent(documentId)}/verification`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            doctor_id: doctorUser?.doctorId || "Doctor",
-            verified: true,
-            notes: documentReviewNotes[documentId] || null,
-          }),
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error("Document verification could not be saved.");
-      }
-
-      const updatedRecord = await response.json();
-      setPatientRecord(updatedRecord);
+      const authResponse = await apiFetch(`${API}/api/v1/auth/demo-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "doctor", identifier: user.doctorId, pin: user.pin || null }),
+      });
+      const authData = await authResponse.json().catch(() => ({}));
+      if (!authResponse.ok) throw new Error(authData.detail || "Doctor demo sign-in failed.");
+      saveSession(authData.access_token, authData.identity);
+      setDoctorUser({ ...user, doctorId: authData.identity.subject });
+      setScreen("doctorDashboard");
     } catch (error) {
-      console.error("Document verification error:", error);
-      alert(error.message || "Could not save document verification.");
-    } finally {
-      setVerifyingDocumentId("");
+      alert(error.message || "Doctor sign-in failed.");
     }
   }
 
-  async function saveDoctorAssessment() {
-    const patientId = selectedCase?.patient_id?.trim();
-
-    if (!patientId || !selectedCase?.session_id) {
-      alert("The patient case is missing.");
-      return;
-    }
-
-    if (!Object.values(doctorAssessment).some((value) => value.trim())) {
-      alert("Enter at least one assessment field before saving.");
-      return;
-    }
-
-    try {
-      setSavingDoctorAssessment(true);
-
-      const response = await fetch(
-        `${API}/api/v1/patients/${encodeURIComponent(
-          patientId
-        )}/visits/${encodeURIComponent(
-          selectedCase.session_id
-        )}/assessment`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            doctor_id: doctorUser?.doctorId || "Doctor",
-            ...doctorAssessment,
-            chief_complaint: selectedCase.chief_complaint || null,
-            answers: selectedCase.answers || {},
-            red_flags: redFlagResult,
-          }),
-        }
-      );
-
-      if (!response.ok) {
-        throw new Error("Assessment could not be saved.");
-      }
-
-      const updatedRecord = await response.json();
-      setPatientRecord(updatedRecord);
-      alert("Doctor assessment saved to the current visit.");
-    } catch (error) {
-      console.error("Doctor assessment error:", error);
-      alert(error.message || "Could not save the doctor assessment.");
-    } finally {
-      setSavingDoctorAssessment(false);
-    }
+  function handleAdminLogin(identity) {
+    setAdminUser(identity);
+    setScreen("adminPortal");
   }
 
-  function markCaseAsReviewed() {
-    if (!selectedCase) {
-      return;
-    }
 
-    const reviewedCase = {
-      ...selectedCase,
-      status: "reviewed",
-    };
 
-    setSelectedCase(reviewedCase);
 
-    setDoctorCases((currentCases) =>
-      currentCases.map((patientCase) =>
-        patientCase.session_id === reviewedCase.session_id
-          ? reviewedCase
-          : patientCase
-      )
-    );
-
-    setScreen("doctorDashboard");
-  }
 
   function logout() {
     if (window.speechSynthesis) {
       window.speechSynthesis.cancel();
     }
+    const token = getAccessToken();
+    if (token) {
+      window.fetch(`${API}/api/v1/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    clearSession();
 
+    setAdminUser(null);
+    setLiveFlags([]);
+    setName("");
+    setAge("");
+    setSex("");
     setPatientUser(null);
     setDoctorUser(null);
+    setPatientRecord(null);
+    setHistorySummary(null);
+    setHistoryAccessRequest(null);
+    setHistoryAccessStatus(null);
+    setPatientAccessRequests([]);
+    setPatientHistoryIntakes([]);
+    setCompletedHistorySessionId("");
+    setOpdSubmittedSessionId("");
+    setSelectedCase(null);
 
     setScreen("language");
   }
@@ -1388,38 +1368,10 @@ async function saveAllergy() {
 
   if (screen === "language") {
     return (
-      <div className="kiosk">
-        <div className="language-card">
-          <div className="logo">M</div>
-
-          <p className="step-label">WELCOME TO MEDIKIOSK</p>
-
-          <h1>Select your language</h1>
-
-          <p>
-            Choose the language you are most comfortable speaking.
-          </p>
-
-          <div className="language-grid">
-            {languages.map(([code, native]) => (
-              <button
-                key={code}
-                onClick={() => {
-                  setLanguage(code);
-                  setScreen("welcome");
-                }}
-              >
-                {native}
-              </button>
-            ))}
-          </div>
-
-          <p className="privacy">
-            🌐 Your selected language will be used throughout the
-            clinical intake.
-          </p>
-        </div>
-      </div>
+      <LanguageScreen
+        setLanguage={setLanguage}
+        setScreen={setScreen}
+      />
     );
   }
 
@@ -1429,59 +1381,11 @@ async function saveAllergy() {
 
   if (screen === "welcome") {
     return (
-      <div className="kiosk">
-        <div className="welcome-card">
-          <div className="logo">M</div>
-
-          <p className="step-label">
-            LANGUAGE: {language.toUpperCase()}
-          </p>
-
-          <h1>Welcome to MediKiosk</h1>
-
-          <p className="tagline">
-            AI-Powered Clinical Intake
-          </p>
-
-          <p className="description">
-            A smart clinical intake platform that collects structured
-            patient history and helps doctors review cases efficiently.
-          </p>
-
-          <h2 style={{ marginTop: "28px" }}>
-            Who are you?
-          </h2>
-
-          <button
-            className="primary-button full-width"
-            onClick={() => setScreen("patientLogin")}
-          >
-            👤 Patient Portal →
-          </button>
-
-          <button
-            className="secondary-button full-width"
-            style={{ marginTop: "12px" }}
-            onClick={() => setScreen("doctorLogin")}
-          >
-            🩺 Doctor Portal →
-          </button>
-
-          <div className="accessibility">
-            <span>🎤 Voice enabled</span>
-            <span>🔊 Questions read aloud</span>
-            <span>👆 Touch enabled</span>
-            <span>🔒 Secure</span>
-          </div>
-
-          <button
-            className="back-button"
-            onClick={() => setScreen("language")}
-          >
-            ← Change Language
-          </button>
-        </div>
-      </div>
+      <WelcomeScreen
+        language={language}
+        setLoginIntent={setLoginIntent}
+        setScreen={setScreen}
+      />
     );
   }
 
@@ -1516,450 +1420,50 @@ async function saveAllergy() {
   ========================= */
 
  if (screen === "patientPortal") {
-  return (
-    <div className="kiosk">
-      <div className="welcome-card">
-        <div className="logo">M</div>
-
-        <p className="step-label">PATIENT PORTAL</p>
-
-        <h1>
-          Welcome, {patientUser?.name || "Patient"}
-        </h1>
-
-        <p className="description">
-          Your MediKiosk patient portal is ready.
-        </p>
-
-        {/* =========================
-            PATIENT IDENTITY
-        ========================= */}
-
-        <div className="summary-section">
-          <h2>Patient Identity</h2>
-
-          <div className="summary-grid">
-            <div>
-              <span>Patient ID</span>
-              <strong>
-                {patientUser?.patientId || "Demo"}
-              </strong>
-            </div>
-
-            <div>
-              <span>Language</span>
-              <strong>{language}</strong>
-            </div>
-
-            <div>
-              <span>Status</span>
-              <strong>Verified</strong>
-            </div>
-          </div>
-        </div>
-
-        {/* =========================
-            CLINICAL RECORD
-        ========================= */}
-
-        <div className="summary-section">
-          <h2>My Clinical Record</h2>
-
-          {loadingPatientRecord ? (
-            <div className="summary-box">
-              Loading your clinical record...
-            </div>
-          ) : patientRecord ? (
-            <>
-              {/* Patient Information */}
-
-              <div className="summary-box">
-                <h3>Patient Information</h3>
-
-                <p>
-                  <strong>Name:</strong>{" "}
-                  {patientRecord.identity?.name ||
-                    "Not provided"}
-                </p>
-
-                <p>
-                  <strong>Age:</strong>{" "}
-                  {patientRecord.identity?.age ??
-                    "Not provided"}
-                </p>
-
-                <p>
-                  <strong>Sex:</strong>{" "}
-                  {patientRecord.identity?.sex ||
-                    "Not provided"}
-                </p>
-              </div>
-
-              {/* Medical History */}
-
-<div className="summary-box">
-  <h3>Medical History</h3>
-
-  {patientRecord.medical_history?.length > 0 ? (
-    patientRecord.medical_history.map(
-      (item, index) => (
-        <p key={index}>
-          • {item.text}
-        </p>
-      )
-    )
-  ) : (
-    <p>No medical history recorded.</p>
-  )}
-
-  <div style={{ marginTop: "16px" }}>
-    <div
-  style={{
-    display: "flex",
-    gap: "10px",
-    alignItems: "center",
-    marginTop: "16px",
-  }}
->
-  <input
-    type="text"
-    placeholder="Enter your medical history"
-    value={medicalHistoryInput}
-    onChange={(e) =>
-      setMedicalHistoryInput(e.target.value)
-    }
-    style={{
-      flex: 1,
-      padding: "12px",
-      borderRadius: "8px",
-      border: "1px solid #d1d5db",
-      boxSizing: "border-box",
-    }}
-  />
-
-  <button
-    type="button"
-    className={
-      listening
-        ? "voice-button listening"
-        : "voice-button"
-    }
-    onClick={() =>
-      recordVoiceInput(setMedicalHistoryInput)
-    }
-    aria-label="Speak medical history"
-    title="Speak medical history"
-  >
-    {listening ? "🔴" : "🎤"}
-  </button>
-</div>
-
-<button
-  className="primary-button full-width"
-  onClick={saveMedicalHistory}
-  disabled={recordSaving}
-  style={{ marginTop: "10px" }}
->
-  {recordSaving
-    ? "Saving..."
-    : "Save Medical History"}
-</button>
-  </div>
-</div>
-
-        {/* Surgery History */}
-
-<div className="summary-box">
-  <h3>Surgery History</h3>
-
-  {patientRecord.surgery_history?.length > 0 ? (
-    patientRecord.surgery_history.map(
-      (item, index) => (
-        <p key={index}>
-          • {item.text}
-        </p>
-      )
-    )
-  ) : (
-    <p>No surgery history recorded.</p>
-  )}
-
-  <div style={{ marginTop: "16px" }}>
-    <div
-  style={{
-    display: "flex",
-    gap: "10px",
-    alignItems: "center",
-    marginTop: "16px",
-  }}
->
-  <input
-    type="text"
-    placeholder="Enter your surgery history"
-    value={surgeryHistoryInput}
-    onChange={(e) =>
-      setSurgeryHistoryInput(e.target.value)
-    }
-    style={{
-      flex: 1,
-      padding: "12px",
-      borderRadius: "8px",
-      border: "1px solid #d1d5db",
-      boxSizing: "border-box",
-    }}
-  />
-
-  <button
-    type="button"
-    className={
-      listening
-        ? "voice-button listening"
-        : "voice-button"
-    }
-    onClick={() =>
-      recordVoiceInput(setSurgeryHistoryInput)
-    }
-    aria-label="Speak surgery history"
-    title="Speak surgery history"
-  >
-    {listening ? "🔴" : "🎤"}
-  </button>
-</div>
-
-<button
-  className="primary-button full-width"
-  onClick={saveSurgeryHistory}
-  disabled={recordSaving}
-  style={{ marginTop: "10px" }}
->
-  {recordSaving
-    ? "Saving..."
-    : "Save Surgery History"}
-</button>
-  </div>
-</div>
-{/* Medications */}
-
-<div className="summary-box">
-  <h3>Medications</h3>
-
-  {patientRecord.medications?.length > 0 ? (
-    patientRecord.medications.map(
-      (item, index) => (
-        <p key={index}>
-          • {item.text}
-        </p>
-      )
-    )
-  ) : (
-    <p>No medications recorded.</p>
-  )}
-
-  <div style={{ marginTop: "16px" }}>
-    <div
-  style={{
-    display: "flex",
-    gap: "10px",
-    alignItems: "center",
-    marginTop: "16px",
-  }}
->
-  <input
-    type="text"
-    placeholder="Enter your medication"
-    value={medicationInput}
-    onChange={(e) =>
-      setMedicationInput(e.target.value)
-    }
-    style={{
-      flex: 1,
-      padding: "12px",
-      borderRadius: "8px",
-      border: "1px solid #d1d5db",
-      boxSizing: "border-box",
-    }}
-  />
-
-  <button
-    type="button"
-    className={
-      listening
-        ? "voice-button listening"
-        : "voice-button"
-    }
-    onClick={() =>
-      recordVoiceInput(setMedicationInput)
-    }
-    aria-label="Speak medication"
-    title="Speak medication"
-  >
-    {listening ? "🔴" : "🎤"}
-  </button>
-</div>
-
-<button
-  className="primary-button full-width"
-  onClick={saveMedication}
-  disabled={recordSaving}
-  style={{ marginTop: "10px" }}
->
-  {recordSaving
-    ? "Saving..."
-    : "Save Medication"}
-</button>
-  </div>
-</div>
-
-{/* Allergies */}
-
-<div className="summary-box">
-  <h3>Allergies</h3>
-
-  {patientRecord.allergies?.length > 0 ? (
-    patientRecord.allergies.map(
-      (item, index) => (
-        <p key={index}>
-          • {item.text}
-        </p>
-      )
-    )
-  ) : (
-    <p>No allergies recorded.</p>
-  )}
-
-  <div style={{ marginTop: "16px" }}>
-    <div
-  style={{
-    display: "flex",
-    gap: "10px",
-    alignItems: "center",
-    marginTop: "16px",
-  }}
->
-  <input
-    type="text"
-    placeholder="Enter allergy"
-    value={allergyInput}
-    onChange={(e) =>
-      setAllergyInput(e.target.value)
-    }
-    style={{
-      flex: 1,
-      padding: "12px",
-      borderRadius: "8px",
-      border: "1px solid #d1d5db",
-      boxSizing: "border-box",
-    }}
-  />
-
-  <button
-    type="button"
-    className={
-      listening
-        ? "voice-button listening"
-        : "voice-button"
-    }
-    onClick={() =>
-      recordVoiceInput(setAllergyInput)
-    }
-    aria-label="Speak allergy"
-    title="Speak allergy"
-  >
-    {listening ? "🔴" : "🎤"}
-  </button>
-</div>
-
-<button
-  className="primary-button full-width"
-  onClick={saveAllergy}
-  disabled={recordSaving}
-  style={{ marginTop: "10px" }}
->
-  {recordSaving
-    ? "Saving..."
-    : "Save Allergy"}
-</button>
-  </div>
-</div>
-              {/* Previous Visits */}
-
-              <div className="summary-box">
-                <h3>Previous Visits</h3>
-
-                {patientRecord.visits?.length > 0 ? (
-                  patientRecord.visits.map(
-                    (visit, index) => (
-                      <div
-                        key={visit.visit_id || index}
-                        style={{
-                          marginBottom: "12px",
-                          paddingBottom: "12px",
-                          borderBottom:
-                            "1px solid #e5e7eb",
-                        }}
-                      >
-                        <p>
-                          <strong>
-                            Visit {index + 1}
-                          </strong>
-                        </p>
-
-                        <p>
-                          <strong>Date:</strong>{" "}
-                          {visit.date
-                            ? new Date(
-                                visit.date
-                              ).toLocaleString()
-                            : "Not available"}
-                        </p>
-
-                        <p>
-                          <strong>
-                            Chief Complaint:
-                          </strong>{" "}
-                          {visit.chief_complaint ||
-                            "Not recorded"}
-                        </p>
-                      </div>
-                    )
-                  )
-                ) : (
-                  <p>
-                    No previous visits recorded yet.
-                  </p>
-                )}
-              </div>
-            </>
-          ) : (
-            <div className="summary-box">
-              No clinical record found yet.
-            </div>
-          )}
-        </div>
-
-        <p className="doctor-note">
-          Your clinical record will contain your medical history,
-          surgery history, medicines, allergies and previous visits.
-          Information can be updated during your clinical care.
-        </p>
-
-        <button
-          className="primary-button full-width"
-          onClick={() => setScreen("consent")}
-        >
-          Start Clinical Intake →
-        </button>
-
-        <button
-          className="back-button"
-          onClick={logout}
-        >
-          Logout
-        </button>
-      </div>
-    </div>
-  );
-}
+    return (
+      <PatientPortalScreen
+        allergyInput={allergyInput}
+        chooseHistoryForOpd={chooseHistoryForOpd}
+        completedHistorySessionId={completedHistorySessionId}
+        confirmPatientDocument={confirmPatientDocument}
+        confirmingDocumentId={confirmingDocumentId}
+        documentReviewTexts={documentReviewTexts}
+        documentUploadError={documentUploadError}
+        language={language}
+        listening={listening}
+        loadingPatientRecord={loadingPatientRecord}
+        logout={logout}
+        onRecordChanged={reloadPatientRecord}
+        medicalHistoryInput={medicalHistoryInput}
+        medicationInput={medicationInput}
+        opdSubmittedSessionId={opdSubmittedSessionId}
+        patientHistoryIntakes={patientHistoryIntakes}
+        patientRecord={patientRecord}
+        patientUser={patientUser}
+        recordSaving={recordSaving}
+        recordVoiceInput={recordVoiceInput}
+        saveAllergy={saveAllergy}
+        saveMedicalHistory={saveMedicalHistory}
+        saveMedication={saveMedication}
+        saveSurgeryHistory={saveSurgeryHistory}
+        selectedDocumentFile={selectedDocumentFile}
+        selectedDocumentType={selectedDocumentType}
+        setAllergyInput={setAllergyInput}
+        setDocumentReviewTexts={setDocumentReviewTexts}
+        setDocumentUploadError={setDocumentUploadError}
+        setMedicalHistoryInput={setMedicalHistoryInput}
+        setMedicationInput={setMedicationInput}
+        setOpdSubmissionMessage={setOpdSubmissionMessage}
+        setScreen={setScreen}
+        setSelectedDocumentFile={setSelectedDocumentFile}
+        setSelectedDocumentType={setSelectedDocumentType}
+        setSurgeryHistoryInput={setSurgeryHistoryInput}
+        surgeryHistoryInput={surgeryHistoryInput}
+        uploadMedicalDocument={uploadMedicalDocument}
+        uploadingDocument={uploadingDocument}
+      />
+    );
+  }
 
   /* =========================
      CONSENT
@@ -1967,58 +1471,21 @@ async function saveAllergy() {
 
   if (screen === "consent") {
     return (
-      <div className="kiosk">
-        <div className="consent-card">
-          <div className="logo small">M</div>
-
-          <p className="step-label">CONSENT</p>
-
-          <h1>Before we begin</h1>
-
-          <div className="consent-box">
-            <h2>Your information</h2>
-
-            <p>
-              MediKiosk will ask questions about your current symptoms,
-              medical history, medicines and allergies.
-            </p>
-
-            <p>
-              Your answers will be organized into a structured
-              clinical history to help your healthcare professional.
-            </p>
-
-            <p>
-              You can stop the process at any time.
-            </p>
-          </div>
-
-          <div className="consent-actions">
-            <button
-              className="secondary-button"
-              onClick={() => setScreen("patientPortal")}
-            >
-              ← Back
-            </button>
-
-            <button
-              className="primary-button"
-              onClick={createSession}
-              disabled={loading}
-            >
-              {loading
-                ? "Creating Session..."
-                : "I Understand & Continue →"}
-            </button>
-          </div>
-
-          <p className="privacy">
-            🔒 Your information is collected with your consent.
-          </p>
-        </div>
-      </div>
+      <ConsentScreen
+        createSession={createSession}
+        loading={loading}
+        setScreen={setScreen}
+      />
     );
   }
+
+  if (screen === "patientGeneralConsent") {
+  return (
+    <PatientConsentScreen
+      setScreen={setScreen}
+    />
+  );
+}
 
   /* =========================
      PATIENT INFORMATION
@@ -2026,79 +1493,18 @@ async function saveAllergy() {
 
   if (screen === "patient") {
     return (
-      <div className="kiosk">
-        <div className="patient-card">
-          <div className="logo small">M</div>
-
-          <p className="step-label">STEP 2 OF 4</p>
-
-          <h1>Patient Information</h1>
-
-          <p>
-            Please provide some basic information before we begin
-            your clinical interview.
-          </p>
-
-          <div className="form-group">
-            <label>Full Name</label>
-
-            <input
-              type="text"
-              placeholder="Enter your name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-
-          <div className="form-row">
-            <div className="form-group">
-              <label>Age</label>
-
-              <input
-                type="number"
-                min="0"
-                max="150"
-                placeholder="Age"
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-              />
-            </div>
-
-            <div className="form-group">
-              <label>Sex</label>
-
-              <select
-                value={sex}
-                onChange={(e) => setSex(e.target.value)}
-              >
-                <option value="" disabled>
-                  Select
-                </option>
-
-                <option value="Male">Male</option>
-                <option value="Female">Female</option>
-                <option value="Other">Other</option>
-                <option value="Prefer not to say">
-                  Prefer not to say
-                </option>
-              </select>
-            </div>
-          </div>
-
-          {sessionId && (
-            <p className="session-info">
-              ✓ Session created successfully
-            </p>
-          )}
-
-          <button
-            className="primary-button full-width"
-            onClick={startInterview}
-          >
-            Continue to Clinical Interview →
-          </button>
-        </div>
-      </div>
+      <PatientDetailsScreen
+        age={age}
+        name={name}
+        sessionId={sessionId}
+        setAge={setAge}
+        setName={setName}
+        setSex={setSex}
+        sex={sex}
+        startInterview={startInterview}
+        savePatientProfile={savePatientProfile}
+        loading={loading}
+      />
     );
   }
 
@@ -2108,1042 +1514,82 @@ async function saveAllergy() {
 
   if (screen === "interview") {
     return (
-      <div className="kiosk">
-        <div className="interview-card">
-          <p className="step-label">STEP 3 OF 4</p>
-
-          <div className="progress-container">
-            <div
-              className="progress-bar"
-              style={{
-                width: completed
-                  ? "100%"
-                  : question
-                  ? "55%"
-                  : "35%",
-              }}
-            />
-          </div>
-
-          <h1>Clinical Interview</h1>
-
-          {completed ? (
-            <div className="completion-screen">
-              <div className="completion-icon">✓</div>
-
-              <h2>Clinical Interview Complete</h2>
-
-              <p>
-                Thank you. Your responses have been recorded
-                successfully.
-              </p>
-
-              {checkingRedFlags ? (
-                <p className="completion-note">
-                  Checking responses for urgent clinical warning
-                  patterns...
-                </p>
-              ) : (
-                <p className="completion-note">
-                  Your information has been assessed for predefined
-                  urgent warning patterns.
-                </p>
-              )}
-
-              <button
-                className="primary-button full-width"
-                onClick={() => setScreen("doctor")}
-                disabled={checkingRedFlags}
-              >
-                {checkingRedFlags
-                  ? "Completing Assessment..."
-                  : "Continue to Doctor Review →"}
-              </button>
-            </div>
-          ) : (
-            <div>
-<p className="question">
-  {question || firstQuestion || "Loading question..."}
-</p>
-
-              {speaking && (
-                <div className="speaking-indicator">
-                  🔊 Reading question aloud...
-                </div>
-              )}
-
-<button
-  className={
-    listening
-      ? "voice-button listening"
-      : "voice-button"
-  }
-  onClick={voiceInput}
->
-  {listening ? "🔴" : "🎤"}
-</button>
-
-              <p className="voice-hint">
-                {listening
-                  ? "Listening... speak naturally"
-                  : "Tap the microphone and speak naturally"}
-              </p>
-
-              <div className="divider">
-                <span>{question ? "YOUR ANSWER" : "OR"}</span>
-              </div>
-
-              <input
-                className="complaint-input"
-                type="text"
-                placeholder={
-                  question
-                    ? "Type your answer"
-                    : "Type your main complaint"
-                }
-                value={question ? answer : complaint}
-                onChange={(e) => {
-                  if (question) {
-                    setAnswer(e.target.value);
-                  } else {
-                    setComplaint(e.target.value);
-                  }
-                }}
-              />
-
-              <button
-                className="primary-button full-width"
-                onClick={
-                  question
-                    ? submitAnswer
-                    : submitComplaint
-                }
-                disabled={loading}
-              >
-                {loading ? "Please wait..." : "Continue →"}
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+      <InterviewScreen
+        language={language}
+        liveFlags={liveFlags}
+        skippable={skippable}
+        answer={answer}
+        checkingRedFlags={checkingRedFlags}
+        complaint={complaint}
+        completed={completed}
+        firstQuestion={firstQuestion}
+        listening={listening}
+        loading={loading}
+        question={question}
+        setAnswer={setAnswer}
+        setComplaint={setComplaint}
+        setOpdSubmissionMessage={setOpdSubmissionMessage}
+        setScreen={setScreen}
+        speaking={speaking}
+        submitAnswer={submitAnswer}
+        submitComplaint={submitComplaint}
+        voiceInput={voiceInput}
+      />
     );
   }
 
   /* =========================
-     DOCTOR DASHBOARD
+     PATIENT-CONTROLLED INSTANT OPD SUBMISSION
   ========================= */
 
-  if (screen === "doctorDashboard") {
+  /* =========================
+     MY MEDICAL HISTORY (saved health profile; never creates a consultation)
+  ========================= */
+
+  if (screen === "medicalProfile") {
     return (
-      <div className="kiosk">
-        <div className="doctor-card">
-          <div className="doctor-header">
-            <div>
-              <p className="step-label">DOCTOR PORTAL</p>
+      <MedicalProfileScreen
+        language={language}
+        patientRecord={patientRecord}
+        patientUser={patientUser}
+        setScreen={setScreen}
+      />
+    );
+  }
 
-              <h1>
-                Welcome, {doctorUser?.name || "Doctor"}
-              </h1>
-
-              <p className="doctor-subtitle">
-                MediKiosk clinical dashboard
-              </p>
-            </div>
-
-            <div className="review-status">
-              ✓ Authorized
-            </div>
-          </div>
-
-<div className="summary-section">
-  <h2>Patient Queue</h2>
-
-  {loadingDoctorCases ? (
-    <div className="summary-box">
-      Loading patient cases...
-    </div>
-  ) : doctorCases.length === 0 ? (
-    <div className="summary-box">
-      No completed patient cases are currently waiting for review.
-    </div>
-  ) : (
-    <div className="doctor-queue">
-      {doctorCases.map((patientCase) => (
-        <div
-          className="doctor-patient-card"
-          key={patientCase.session_id}
-        >
-          {/* Patient information */}
-          <div className="patient-card-info">
-
-            <div className="patient-card-header">
-              <div>
-                <p className="patient-label">PATIENT</p>
-
-                <h3>
-                  {patientCase.patient?.name || "Patient"}
-                </h3>
-              </div>
-
-              <span className="patient-status">
-                {patientCase.status
-                  ?.replaceAll("_", " ")
-                  .toUpperCase()}
-              </span>
-            </div>
-
-            <div className="patient-details">
-              <div className="patient-detail">
-                <span>Age</span>
-                <strong>
-                  {patientCase.patient?.age ?? "Not provided"}
-                </strong>
-              </div>
-
-              <div className="patient-detail">
-                <span>Sex</span>
-                <strong>
-                  {patientCase.patient?.sex || "Not provided"}
-                </strong>
-              </div>
-
-              <div className="patient-detail complaint">
-                <span>Chief Complaint</span>
-                <strong>
-                  {patientCase.chief_complaint || "Not provided"}
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          {/* Open case button */}
-          <div className="patient-card-action">
-            <button
-              className="primary-button"
-              onClick={() => openDoctorCase(patientCase)}
-            >
-              Open Case →
-            </button>
-          </div>
-        </div>
-      ))}
-    </div>
-  )}
-</div>
-
-          <div className="summary-section">
-            <h2>Clinical Workflow</h2>
-
-<div className="summary-grid">
-  <div>
-    <span>Waiting</span>
-    <strong>
-      {
-        doctorCases.filter(
-          (patientCase) =>
-            patientCase.status === "waiting"
-        ).length
-      }
-    </strong>
-  </div>
-
-  <div>
-    <span>In Review</span>
-    <strong>
-      {
-        doctorCases.filter(
-          (patientCase) =>
-            patientCase.status === "in_review"
-        ).length
-      }
-    </strong>
-  </div>
-
-  <div>
-    <span>Reviewed</span>
-    <strong>
-      {
-        doctorCases.filter(
-          (patientCase) =>
-            patientCase.status === "reviewed"
-        ).length
-      }
-    </strong>
-  </div>
-</div>
-          </div>
-
-          <p className="doctor-note">
-            Completed patient cases are shown here for structured
-            clinical review. Final diagnosis and treatment decisions
-            must be made by a qualified healthcare professional.
-          </p>
-
-          <button
-            className="secondary-button"
-            onClick={logout}
-          >
-            Logout
-          </button>
-        </div>
-      </div>
+  if (screen === "opdReview") {
+    return (
+      <InstantOpdScreen
+        intakeId={completedHistorySessionId || ""}
+        language={language}
+        onSubmitted={(intakeId) => {
+          setOpdSubmittedSessionId(intakeId);
+          loadPatientHistoryIntakes(patientUser?.patientId);
+        }}
+        patientUser={patientUser}
+        setScreen={setScreen}
+      />
     );
   }
 
   /* =========================
-     DOCTOR CASE REVIEW
+     DOCTOR PORTAL
   ========================= */
 
-  if (screen === "doctorCaseReview") {
-  if (!selectedCase) {
-    return (
-      <div className="kiosk">
-        <div className="doctor-card">
-          <h1>No patient case selected</h1>
-
-          <p className="doctor-subtitle">
-            Please return to the doctor dashboard and open a patient case.
-          </p>
-
-          <button
-            className="primary-button full-width"
-            onClick={() => setScreen("doctorDashboard")}
-          >
-            ← Back to Patient Queue
-          </button>
-        </div>
-      </div>
-    );
+  if (screen === "doctorDashboard" || screen === "doctorCaseReview") {
+    return <DoctorWorkspaceScreen doctorUser={doctorUser} logout={logout} />;
   }
 
-  const patient = selectedCase.patient || {};
-  const caseAnswers = selectedCase.answers || {};
-  const caseStatus = selectedCase.status || "waiting";
-
-  // openDoctorCase() loads red flags for selectedCase. sessionId belongs to
-  // the patient intake flow and may be unrelated to the doctor's selection.
-  const caseRedFlagResult = redFlagResult;
-
-  return (
-    <div className="kiosk">
-      <div className="doctor-card">
-        <div className="doctor-header">
-          <div>
-            <p className="step-label">STEP 4 OF 4</p>
-
-            <h1>Doctor Clinical Review</h1>
-
-            <p className="doctor-subtitle">
-              Review the structured clinical history collected by MediKiosk.
-            </p>
-          </div>
-
-          <div className="review-status">
-            {caseStatus === "reviewed"
-              ? "✓ Reviewed"
-              : caseStatus === "in_review"
-              ? "● In Review"
-              : "● Waiting"}
-          </div>
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* PATIENT SUMMARY */}
-        {/* ----------------------------------------- */}
-
-        <div className="summary-section">
-          <h2>Patient Summary</h2>
-
-          <div className="summary-grid">
-            <div>
-              <span>Name</span>
-              <strong>{patient.name || "Not provided"}</strong>
-            </div>
-
-            <div>
-              <span>Age</span>
-              <strong>{patient.age ?? "Not provided"}</strong>
-            </div>
-
-            <div>
-              <span>Sex</span>
-              <strong>{patient.sex || "Not provided"}</strong>
-            </div>
-          </div>
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* PERMANENT PATIENT CLINICAL RECORD */}
-        {/* ----------------------------------------- */}
-
-        <div className="summary-section">
-          <h2>Patient Clinical Record</h2>
-
-          {!patientRecord ? (
-            <div className="summary-box">
-              Patient clinical record is not available.
-            </div>
-          ) : (
-            <>
-              {/* Patient ID */}
-
-              <div className="summary-box">
-                <h3>Patient ID</h3>
-
-                <p>
-                  <strong>
-                    {patientRecord.patient_id || "Not available"}
-                  </strong>
-                </p>
-              </div>
-
-              {/* Medical History */}
-
-              <div className="summary-box">
-                <h3>Medical History</h3>
-
-                {patientRecord.medical_history?.length > 0 ? (
-                  patientRecord.medical_history.map(
-                    (item, index) => (
-                      <p key={index}>
-                        • {item.text}
-                      </p>
-                    )
-                  )
-                ) : (
-                  <p>No medical history recorded.</p>
-                )}
-              </div>
-
-              {/* Surgery History */}
-
-              <div className="summary-box">
-                <h3>Surgery History</h3>
-
-                {patientRecord.surgery_history?.length > 0 ? (
-                  patientRecord.surgery_history.map(
-                    (item, index) => (
-                      <p key={index}>
-                        • {item.text}
-                      </p>
-                    )
-                  )
-                ) : (
-                  <p>No surgery history recorded.</p>
-                )}
-              </div>
-
-              {/* Medications */}
-
-              <div className="summary-box">
-                <h3>Medications</h3>
-
-                {patientRecord.medications?.length > 0 ? (
-                  patientRecord.medications.map(
-                    (item, index) => (
-                      <p key={index}>
-                        • {item.text}
-                      </p>
-                    )
-                  )
-                ) : (
-                  <p>No medications recorded.</p>
-                )}
-              </div>
-
-              {/* Allergies */}
-
-              <div className="summary-box">
-                <h3>Allergies</h3>
-
-                {patientRecord.allergies?.length > 0 ? (
-                  patientRecord.allergies.map(
-                    (item, index) => (
-                      <p key={index}>
-                        • {item.text}
-                      </p>
-                    )
-                  )
-                ) : (
-                  <p>No allergies recorded.</p>
-                )}
-              </div>
-
-              {/* Previous Visits */}
-
-              <div className="summary-box">
-                <h3>Uploaded Medical Documents</h3>
-
-                {patientRecord.documents?.length > 0 ? (
-                  patientRecord.documents.map((document) => {
-                    const validation = document.clinical_validation || {};
-                    const warnings = validation.warnings || [];
-
-                    return (
-                      <div
-                        key={document.document_id}
-                        style={{
-                          marginBottom: "16px",
-                          paddingBottom: "16px",
-                          borderBottom: "1px solid #e5e7eb",
-                        }}
-                      >
-                        <p><strong>{document.file_name || "Unnamed document"}</strong></p>
-                        <p><strong>Document type:</strong> {document.document_type || "Medical Document"}</p>
-                        <p><strong>Uploaded:</strong> {document.uploaded_at ? new Date(document.uploaded_at).toLocaleString() : "Not available"}</p>
-                        <p><strong>OCR status:</strong> {document.ocr_status || "Not available"}</p>
-                        <p>
-                          <strong>Clinical validation:</strong>{" "}
-                          {document.verified
-                            ? "Verified by doctor"
-                            : validation.requires_doctor_verification
-                            ? `${validation.warning_count || warnings.length} item(s) require review`
-                            : validation.status || "No warnings"}
-                        </p>
-
-                        {warnings.length > 0 && (
-                          <div className="flag-list">
-                            <strong>Clinical validation warnings</strong>
-                            {warnings.map((warning, index) => (
-                              <div className="flag-item" key={`${document.document_id}-${index}`}>
-                                <strong>{warning.field || "Warning"}:</strong>{" "}
-                                {warning.value || "Value not available"}
-                                <div>{warning.reason}</div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        <details style={{ marginTop: "12px" }}>
-                          <summary>View OCR extracted text</summary>
-                          <pre style={{ whiteSpace: "pre-wrap", maxHeight: "260px", overflow: "auto" }}>
-                            {document.ocr_text || "No OCR text is available for this document."}
-                          </pre>
-                        </details>
-
-                        {!document.verified && (
-                          <>
-                            <label htmlFor={`review-${document.document_id}`}>Review note (optional)</label>
-                            <textarea
-                              id={`review-${document.document_id}`}
-                              value={documentReviewNotes[document.document_id] || ""}
-                              onChange={(event) =>
-                                setDocumentReviewNotes((current) => ({
-                                  ...current,
-                                  [document.document_id]: event.target.value,
-                                }))
-                              }
-                              placeholder="Record what was verified or needs follow-up"
-                            />
-                            <button
-                              className="secondary-button"
-                              onClick={() => verifyDocument(document.document_id)}
-                              disabled={verifyingDocumentId === document.document_id}
-                            >
-                              {verifyingDocumentId === document.document_id
-                                ? "Saving review..."
-                                : "Mark Document Verified"}
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })
-                ) : (
-                  <p>No medical documents have been uploaded.</p>
-                )}
-              </div>
-
-              <div className="summary-box">
-                <h3>Previous Visits</h3>
-
-                {patientRecord.visits?.length > 0 ? (
-                  patientRecord.visits.map(
-                    (visit, index) => (
-                      <div
-                        key={visit.visit_id || index}
-                        style={{
-                          marginBottom: "12px",
-                          paddingBottom: "12px",
-                          borderBottom:
-                            "1px solid #e5e7eb",
-                        }}
-                      >
-                        <p>
-                          <strong>
-                            Visit {index + 1}
-                          </strong>
-                        </p>
-
-                        <p>
-                          <strong>Date:</strong>{" "}
-                          {visit.date
-                            ? new Date(
-                                visit.date
-                              ).toLocaleString()
-                            : "Not available"}
-                        </p>
-
-                        <p>
-                          <strong>
-                            Chief Complaint:
-                          </strong>{" "}
-                          {visit.chief_complaint ||
-                            "Not recorded"}
-                        </p>
-
-                        {visit.doctor_assessment && (
-                          <>
-                            <p>
-                              <strong>
-                                Procedure:
-                              </strong>{" "}
-                              {visit.doctor_assessment.procedure ||
-                                "Not recorded"}
-                            </p>
-
-                            <p>
-                              <strong>
-                                Treatment:
-                              </strong>{" "}
-                              {visit.doctor_assessment.treatment ||
-                                "Not recorded"}
-                            </p>
-                          </>
-                        )}
-                      </div>
-                    )
-                  )
-                ) : (
-                  <p>
-                    No previous visits recorded yet.
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="summary-section">
-          <h2>Doctor Assessment — Current Visit</h2>
-          <p className="doctor-subtitle">
-            Saving updates only this visit and keeps all previous visits unchanged.
-          </p>
-
-          <div className="form-group">
-            <label htmlFor="diagnosis">Diagnosis</label>
-            <input id="diagnosis" value={doctorAssessment.diagnosis} onChange={(event) => setDoctorAssessment((current) => ({ ...current, diagnosis: event.target.value }))} />
-          </div>
-          <div className="form-group">
-            <label htmlFor="procedure">Procedure performed</label>
-            <input id="procedure" value={doctorAssessment.procedure} onChange={(event) => setDoctorAssessment((current) => ({ ...current, procedure: event.target.value }))} />
-          </div>
-          <div className="form-group">
-            <label htmlFor="treatment">Treatment</label>
-            <textarea id="treatment" value={doctorAssessment.treatment} onChange={(event) => setDoctorAssessment((current) => ({ ...current, treatment: event.target.value }))} />
-          </div>
-          <div className="form-group">
-            <label htmlFor="assessment-notes">Clinical notes</label>
-            <textarea id="assessment-notes" value={doctorAssessment.notes} onChange={(event) => setDoctorAssessment((current) => ({ ...current, notes: event.target.value }))} />
-          </div>
-          <div className="form-group">
-            <label htmlFor="follow-up">Follow-up</label>
-            <input id="follow-up" value={doctorAssessment.follow_up} onChange={(event) => setDoctorAssessment((current) => ({ ...current, follow_up: event.target.value }))} />
-          </div>
-          <button
-            className="primary-button"
-            onClick={saveDoctorAssessment}
-            disabled={savingDoctorAssessment}
-          >
-            {savingDoctorAssessment ? "Saving assessment..." : "Save Doctor Assessment"}
-          </button>
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* CURRENT CHIEF COMPLAINT */}
-        {/* ----------------------------------------- */}
-
-        <div className="summary-section">
-          <h2>Current Visit — Chief Complaint</h2>
-
-          <div className="summary-box">
-            {selectedCase.chief_complaint ||
-              "No complaint recorded."}
-          </div>
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* CURRENT STRUCTURED HISTORY */}
-        {/* ----------------------------------------- */}
-
-        <div className="summary-section">
-          <h2>Current Visit — Structured Clinical History</h2>
-
-          {Object.keys(caseAnswers).length === 0 ? (
-            <div className="summary-box">
-              No additional history was recorded.
-            </div>
-          ) : (
-            <div className="history-list">
-              {Object.entries(caseAnswers).map(
-                ([key, value]) => (
-                  <div
-                    className="history-item"
-                    key={key}
-                  >
-                    <span>
-                      {formatFieldName(key)}
-                    </span>
-
-                    <strong>
-                      {String(value)}
-                    </strong>
-                  </div>
-                )
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* SAFETY SCREENING */}
-        {/* ----------------------------------------- */}
-
-        <div className="summary-section">
-          <h2>Safety Screening</h2>
-
-          {caseRedFlagResult ? (
-            <div
-              className={
-                caseRedFlagResult.has_red_flags
-                  ? "urgency-section urgent"
-                  : "urgency-section routine"
-              }
-            >
-              <div className="urgency-header">
-                <div className="urgency-icon">
-                  {caseRedFlagResult.has_red_flags
-                    ? "⚠️"
-                    : "✓"}
-                </div>
-
-                <div>
-                  <h2>
-                    {caseRedFlagResult.has_red_flags
-                      ? "Urgent Warning Pattern Detected"
-                      : "No Urgent Warning Pattern Detected"}
-                  </h2>
-
-                  <p>
-                    {caseRedFlagResult.urgency
-                      ? `Assessment: ${caseRedFlagResult.urgency}`
-                      : "Safety screening completed"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="urgency-message">
-                {caseRedFlagResult.message ||
-                  "Urgency assessment is not available."}
-              </div>
-
-              {caseRedFlagResult.flags?.length > 0 && (
-                <div className="flag-list">
-                  <strong>
-                    Detected warning patterns:
-                  </strong>
-
-                  {caseRedFlagResult.flags.map(
-                    (flag, index) => (
-                      <div
-                        className="flag-item"
-                        key={`${flag.type || "flag"}-${index}`}
-                      >
-                        <strong>
-                          {flag.type || "Warning"}
-                        </strong>
-
-                        {flag.severity && (
-                          <span>
-                            {" "}
-                            — Severity:{" "}
-                            {flag.severity}
-                          </span>
-                        )}
-
-                        {flag.message && (
-                          <div>
-                            {flag.message}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  )}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="summary-box">
-              Safety screening information is not
-              loaded for this case.
-            </div>
-          )}
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* CASE INFORMATION */}
-        {/* ----------------------------------------- */}
-
-        <div className="summary-section">
-          <h2>Case Information</h2>
-
-          <div className="summary-grid">
-            <div>
-              <span>Status</span>
-
-              <strong>
-                {caseStatus
-                  .replaceAll("_", " ")
-                  .toUpperCase()}
-              </strong>
-            </div>
-
-            <div>
-              <span>Started</span>
-
-              <strong>
-                {selectedCase.started_at
-                  ? new Date(
-                      selectedCase.started_at
-                    ).toLocaleString()
-                  : "Not available"}
-              </strong>
-            </div>
-
-            <div>
-              <span>Completed</span>
-
-              <strong>
-                {selectedCase.completed_at
-                  ? new Date(
-                      selectedCase.completed_at
-                    ).toLocaleString()
-                  : "Not available"}
-              </strong>
-            </div>
-          </div>
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* MEDICAL DISCLAIMER */}
-        {/* ----------------------------------------- */}
-
-        <div className="completion-banner">
-          ⚕️ This is a clinical decision-support prototype.
-          The final diagnosis and treatment decision must be
-          made by a qualified healthcare professional.
-        </div>
-
-        {/* ----------------------------------------- */}
-        {/* ACTIONS */}
-        {/* ----------------------------------------- */}
-
-        <div className="consent-actions">
-          <button
-            className="secondary-button"
-            onClick={() =>
-              setScreen("doctorDashboard")
-            }
-          >
-            ← Back to Queue
-          </button>
-
-          <button
-            className="primary-button"
-            onClick={markCaseAsReviewed}
-            disabled={caseStatus === "reviewed"}
-          >
-            {caseStatus === "reviewed"
-              ? "✓ Case Reviewed"
-              : "Mark as Reviewed"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
   /* =========================
-     DOCTOR CLINICAL REVIEW
+     ADMINISTRATIVE PORTAL
   ========================= */
 
-  if (screen === "doctor") {
-    return (
-      <div className="kiosk">
-        <div className="doctor-card">
-          <div className="doctor-header">
-            <div>
-              <p className="step-label">STEP 4 OF 4</p>
+  if (screen === "adminLogin") {
+    return <AdminLogin onLogin={handleAdminLogin} onBack={() => setScreen("welcome")} />;
+  }
 
-              <h1>Doctor Clinical Review</h1>
-
-              <p className="doctor-subtitle">
-                Structured clinical history generated from the
-                patient's responses.
-              </p>
-            </div>
-
-            <div className="review-status">
-              ✓ Complete
-            </div>
-          </div>
-
-          {/* URGENCY ASSESSMENT */}
-
-          <div
-            className={
-              redFlagResult?.has_red_flags
-                ? "urgency-section urgent"
-                : "urgency-section routine"
-            }
-          >
-            <div className="urgency-header">
-              <div className="urgency-icon">
-                {redFlagResult?.has_red_flags ? "⚠️" : "✓"}
-              </div>
-
-              <div>
-                <h2>
-                  {redFlagResult?.has_red_flags
-                    ? "Urgent Warning Pattern Detected"
-                    : "No Urgent Warning Pattern Detected"}
-                </h2>
-
-                <p>
-                  {redFlagResult?.urgency
-                    ? `Assessment: ${redFlagResult.urgency}`
-                    : "Safety screening completed"}
-                </p>
-              </div>
-            </div>
-
-            <div className="urgency-message">
-              {redFlagResult?.message ||
-                "Urgency assessment is not available."}
-            </div>
-
-{redFlagResult?.flags?.length > 0 && (
-  <div className="flag-list">
-    <strong>Detected warning patterns:</strong>
-
-    {redFlagResult.flags.map((flag, index) => (
-      <div
-        className="flag-item"
-        key={`${flag.type || "flag"}-${index}`}
-      >
-        <strong>
-          {flag.type || "Warning"}
-        </strong>
-
-        {flag.severity && (
-          <span>
-            {" "}
-            — Severity: {flag.severity}
-          </span>
-        )}
-
-        {flag.message && (
-          <div>
-            {flag.message}
-          </div>
-        )}
-      </div>
-    ))}
-  </div>
-)}
-          </div>
-
-          {/* PATIENT SUMMARY */}
-
-          <div className="summary-section">
-            <h2>Patient Summary</h2>
-
-            <div className="summary-grid">
-              <div>
-                <span>Name</span>
-                <strong>{name || "Not provided"}</strong>
-              </div>
-
-              <div>
-                <span>Age</span>
-                <strong>{age || "Not provided"}</strong>
-              </div>
-
-              <div>
-                <span>Sex</span>
-                <strong>{sex || "Not provided"}</strong>
-              </div>
-            </div>
-          </div>
-
-          {/* CHIEF COMPLAINT */}
-
-          <div className="summary-section">
-            <h2>Chief Complaint</h2>
-
-            <div className="summary-box">
-              {complaint || "No complaint recorded."}
-            </div>
-          </div>
-
-          {/* HISTORY */}
-
-          <div className="summary-section">
-            <h2>Structured Clinical History</h2>
-
-            {Object.keys(answers).length === 0 ? (
-              <div className="summary-box">
-                No additional history was recorded.
-              </div>
-            ) : (
-              <div className="history-list">
-                {Object.entries(answers).map(
-                  ([key, value]) => (
-                    <div
-                      className="history-item"
-                      key={key}
-                    >
-                      <span>
-                        {formatFieldName(key)}
-                      </span>
-
-                      <strong>
-                        {String(value)}
-                      </strong>
-                    </div>
-                  )
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* DISCLAIMER */}
-
-          <div className="completion-banner">
-            ⚕️ This is a clinical decision-support prototype.
-            The final diagnosis and treatment decision must be made
-            by a qualified healthcare professional.
-          </div>
-
-          <button
-            className="primary-button full-width"
-            onClick={startNewPatient}
-          >
-            Start New Patient →
-          </button>
-        </div>
-      </div>
-    );
+  if (screen === "adminPortal") {
+    return <AdminPortalScreen adminUser={adminUser} logout={logout} />;
   }
 
   return null;

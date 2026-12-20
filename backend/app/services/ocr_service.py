@@ -1,25 +1,32 @@
+import logging
 from pathlib import Path
+import os
+import shutil
 
 import pytesseract
 from PIL import Image
 from pdf2image import convert_from_path
+from dotenv import load_dotenv
 
 
 # ---------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------
 
-TESSERACT_PATH = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+load_dotenv()
 
-POPPLER_PATH = (
-    r"C:\Program Files\poppler"
-    r"\poppler-26.07.0"
-    r"\Library\bin"
-)
+logger = logging.getLogger("medikiosk.ocr")
 
 
-# Tell pytesseract where Tesseract is installed.
-pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
+class OcrError(RuntimeError):
+    """OCR failed. The message is safe to log but is never shown to clients;
+    details (paths, library errors) go to the server log only."""
+
+TESSERACT_PATH = os.getenv("TESSERACT_CMD") or shutil.which("tesseract")
+POPPLER_PATH = os.getenv("POPPLER_PATH") or None
+
+if TESSERACT_PATH:
+    pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
 
 
 # ---------------------------------------------------------
@@ -41,21 +48,20 @@ def extract_text_from_image(
     path = Path(file_path)
 
     if not path.exists():
-        raise FileNotFoundError(
-            f"Document not found: {path}"
-        )
+        logger.error("Image OCR: file not found: %s", path)
+        raise OcrError("Document not found.")
 
     try:
+        if not TESSERACT_PATH and not shutil.which("tesseract"):
+            raise RuntimeError("Tesseract was not found. Install Tesseract or set TESSERACT_CMD.")
         with Image.open(path) as image:
-            text = pytesseract.image_to_string(
-                image,
-                lang="eng",
-            )
+            image.verify()
+        with Image.open(path) as image:
+            text = pytesseract.image_to_string(image, lang="eng")
 
     except Exception as error:
-        raise RuntimeError(
-            f"Image OCR failed: {error}"
-        ) from error
+        logger.exception("Image OCR failed for %s", path.name)
+        raise OcrError("Image OCR failed.") from error
 
     return text.strip()
 
@@ -77,11 +83,12 @@ def extract_text_from_pdf(
     path = Path(file_path)
 
     if not path.exists():
-        raise FileNotFoundError(
-            f"PDF document not found: {path}"
-        )
+        logger.error("PDF OCR: file not found: %s", path)
+        raise OcrError("Document not found.")
 
     try:
+        if not TESSERACT_PATH and not shutil.which("tesseract"):
+            raise RuntimeError("Tesseract was not found. Install Tesseract or set TESSERACT_CMD.")
         pages = convert_from_path(
             str(path),
             dpi=200,
@@ -89,9 +96,8 @@ def extract_text_from_pdf(
         )
 
     except Exception as error:
-        raise RuntimeError(
-            f"PDF conversion failed: {error}"
-        ) from error
+        logger.exception("PDF conversion failed for %s", path.name)
+        raise OcrError("PDF conversion failed.") from error
 
     extracted_pages: list[str] = []
 
@@ -111,10 +117,8 @@ def extract_text_from_pdf(
                 )
 
         except Exception as error:
-            raise RuntimeError(
-                f"OCR failed on PDF page "
-                f"{page_number}: {error}"
-            ) from error
+            logger.exception("OCR failed on page %d of %s", page_number, path.name)
+            raise OcrError("PDF page OCR failed.") from error
 
     return "\n\n".join(extracted_pages)
 
@@ -127,16 +131,19 @@ def extract_text_from_document(
     file_path: str | Path,
 ) -> str:
     """
-    Automatically select the correct OCR pipeline
-    based on the document extension.
+    Automatically select the correct OCR pipeline.
+
+    The upload endpoint has already validated the real file type from the
+    file's content and stored the file with a matching extension.
+    This function is synchronous and CPU/IO heavy: call it through
+    ``run_in_threadpool`` from async request handlers.
     """
 
     path = Path(file_path)
 
     if not path.exists():
-        raise FileNotFoundError(
-            f"Document not found: {path}"
-        )
+        logger.error("OCR: file not found: %s", path)
+        raise OcrError("Document not found.")
 
     extension = path.suffix.lower()
 
@@ -150,7 +157,4 @@ def extract_text_from_document(
     if extension == ".pdf":
         return extract_text_from_pdf(path)
 
-    raise ValueError(
-        "Unsupported document type. "
-        "Supported formats: PDF, PNG, JPG, JPEG."
-    )
+    raise OcrError("Unsupported document type.")

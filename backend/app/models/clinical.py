@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -36,7 +36,10 @@ class MedicalHistory(BaseModel):
 
 
 class FamilyHistory(BaseModel):
+    # ``conditions`` is the flat list used by clinical validation. ``entries`` is the structured
+    # profile (condition, yes/no/unknown, relatives); see services/profile_service.py.
     conditions: list[str] = []
+    entries: list[dict] = []
 
 
 class PersonalHistory(BaseModel):
@@ -45,6 +48,45 @@ class PersonalHistory(BaseModel):
     activity: Optional[str] = None
     smoking: Optional[str] = None
     alcohol: Optional[str] = None
+    tobacco: Optional[str] = None
+
+
+# ---- request models for the persistent patient profile (validated again in the service) ----
+
+class FamilyRelative(BaseModel):
+    relative: Literal["father", "mother", "sibling", "grandparent", "other_relative"]
+    age_at_diagnosis: Optional[int] = Field(default=None, ge=0, le=120)
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class FamilyHistoryEntry(BaseModel):
+    condition: Literal["diabetes", "hypertension", "heart_disease", "cancer", "hereditary"]
+    # "not_provided" clears an earlier answer; leaving a condition out of the request changes nothing.
+    status: Literal["yes", "no", "unknown", "not_provided"]
+    condition_name: Optional[str] = Field(default=None, max_length=120)
+    relatives: list[FamilyRelative] = []
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class FamilyHistoryUpdate(BaseModel):
+    entries: list[FamilyHistoryEntry] = Field(min_length=1, max_length=30)
+
+
+class PersonalHabit(BaseModel):
+    value: str = Field(max_length=30)
+    type: Optional[str] = Field(default=None, max_length=500)
+    duration: Optional[str] = Field(default=None, max_length=500)
+    frequency: Optional[str] = Field(default=None, max_length=500)
+    details: Optional[str] = Field(default=None, max_length=500)
+
+
+class PersonalHistoryUpdate(BaseModel):
+    diet: Optional[PersonalHabit] = None
+    sleep: Optional[PersonalHabit] = None
+    activity: Optional[PersonalHabit] = None
+    smoking: Optional[PersonalHabit] = None
+    alcohol: Optional[PersonalHabit] = None
+    tobacco: Optional[PersonalHabit] = None
 
 
 class ReviewOfSystems(BaseModel):

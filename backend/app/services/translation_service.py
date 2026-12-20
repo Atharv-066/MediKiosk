@@ -1,38 +1,34 @@
+"""Optional translation adapter.
+
+The clinical intake backend remains usable when the external translation
+provider is not configured. In that case the original text is returned so
+that the application can continue in its fallback language without pretending
+that translation occurred.
+"""
+
 import os
 
 from dotenv import load_dotenv
-from openai import OpenAI
 
+try:
+    from openai import OpenAI
+except ImportError:  # Keep the rest of the prototype runnable without the SDK.
+    OpenAI = None
 
-# Load variables from backend/.env
 load_dotenv()
 
 api_key = os.getenv("OPENAI_API_KEY")
-
-if not api_key:
-    raise RuntimeError(
-        "OPENAI_API_KEY is not configured. "
-        "Please check backend/.env."
-    )
+client = OpenAI(api_key=api_key) if api_key and OpenAI is not None else None
 
 
-client = OpenAI(api_key=api_key)
-
-
-def translate_text(
-    text: str,
-    target_language: str,
-) -> str:
-    """
-    Translate clinical intake text into the selected
-    patient language.
-
-    The translation should preserve the original
-    medical meaning and should not add medical advice.
-    """
-
+def translate_text(text: str, target_language: str) -> str:
+    """Translate intake text when configured; otherwise return source text."""
     if not text or not text.strip():
         return ""
+    if target_language.strip().lower() in {"english", "en", "en-in"}:
+        return text
+    if client is None:
+        return text
 
     prompt = f"""
 Translate the following clinical intake text into {target_language}.
@@ -49,10 +45,12 @@ Rules:
 Text:
 {text}
 """
-
-    response = client.responses.create(
-        model="gpt-5.6-luna",
-        input=prompt,
-    )
-
-    return response.output_text.strip()
+    try:
+        response = client.responses.create(
+            model=os.getenv("OPENAI_TRANSLATION_MODEL", "gpt-4o-mini"),
+            input=prompt,
+        )
+        translated = (response.output_text or "").strip()
+        return translated or text
+    except Exception:
+        return text

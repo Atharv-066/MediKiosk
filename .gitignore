@@ -23,3 +23,12 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 backend/.env
+
+# Local database and uploaded clinical documents
+backend/medikiosk.db
+backend/uploads/
+
+# Temporary lint-repair backups
+lint-*-backup-*/
+lint-repair-*/
+frontend/src/screens/*.before-effect-repair

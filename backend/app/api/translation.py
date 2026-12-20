@@ -1,6 +1,7 @@
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 
+from app.services.demo_auth_service import get_current_identity
 from app.services.translation_service import translate_text
 
 
@@ -11,12 +12,15 @@ router = APIRouter(
 
 
 class TranslationRequest(BaseModel):
-    text: str
-    target_language: str
+    text: str = Field(max_length=5000)
+    target_language: str = Field(max_length=60)
 
 
 @router.post("/translate")
-def translate(request: TranslationRequest):
+def translate(
+    request: TranslationRequest,
+    identity: dict = Depends(get_current_identity),
+):
     translated = translate_text(
         text=request.text,
         target_language=request.target_language,

@@ -2,18 +2,20 @@ import { useState } from "react";
 
 function PatientLogin({ onLogin, onBack }) {
   const [patientId, setPatientId] = useState("");
+  const [pin, setPin] = useState("");
 
   function handleLogin(event) {
     event.preventDefault();
 
     if (!patientId.trim()) {
-      alert("Please enter your ABHA Number or Patient ID.");
+      alert("Please enter your Patient ID.");
       return;
     }
 
     onLogin({
       patientId: patientId.trim(),
       name: "Demo Patient",
+      pin: pin.trim(),
     });
   }
 
@@ -46,7 +48,7 @@ function PatientLogin({ onLogin, onBack }) {
           <h1>Your health.<br />Your history.<br />Your care.</h1>
 
           <p className="portal-description">
-            Securely begin your digital clinical intake and
+            Begin your digital clinical intake and
             provide your healthcare team with a structured
             history before your consultation.
           </p>
@@ -93,13 +95,13 @@ function PatientLogin({ onLogin, onBack }) {
           <form onSubmit={handleLogin}>
             <div className="form-group">
               <label htmlFor="patientId">
-                ABHA Number / Patient ID
+                Patient ID (demo)
               </label>
 
               <input
                 id="patientId"
                 type="text"
-                placeholder="Enter your ABHA Number or Patient ID"
+                placeholder="For example DEMO-PAT-001"
                 value={patientId}
                 onChange={(event) =>
                   setPatientId(event.target.value)
@@ -108,8 +110,13 @@ function PatientLogin({ onLogin, onBack }) {
               />
 
               <p className="input-help">
-                Enter your registered patient identifier.
+                Demonstration sign-in: the ID is not verified. New IDs create a new demo patient.
               </p>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="patientPin">Demo PIN (only if your demo setup requires one)</label>
+              <input id="patientPin" type="password" value={pin} onChange={(event) => setPin(event.target.value)} autoComplete="off" />
             </div>
 
             <button
@@ -124,11 +131,9 @@ function PatientLogin({ onLogin, onBack }) {
             <div>🔐</div>
 
             <div>
-              <strong>Secure & Consent-Based</strong>
+              <strong>Consent-Based Demo Workflow</strong>
               <p>
-                Your health information is handled securely.
-                In the production system, ABHA/ABDM identity
-                and consent services can be integrated here.
+                This prototype demonstrates patient-controlled workflow and access decisions. Real identity verification and production security must be added before clinical use.
               </p>
             </div>
           </div>

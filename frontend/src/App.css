@@ -2059,3 +2059,108 @@ p {
     width: 100%;
   }
 }
+
+.error-message {
+  color: #9f1239;
+  background: #fff1f2;
+  border: 1px solid #fecdd3;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.summary-box input[type="file"],
+.summary-box textarea,
+.summary-box select {
+  width: 100%;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  font: inherit;
+  background: #fff;
+}
+
+.summary-box textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.summary-box label {
+  display: block;
+  margin-top: 12px;
+  font-weight: 650;
+}
+
+
+/* =====================================================
+   GLOBAL TEXT VISIBILITY FIX — MEDIKIOSK / CURENEXA
+   Keep text readable in all form controls and review areas
+   ===================================================== */
+
+/* Prevent operating-system dark mode from making controls
+   use dark-mode text colors on light backgrounds. */
+:root {
+  color-scheme: light;
+}
+
+/* Shared text color for editable fields and dropdowns */
+input:not([type="checkbox"]):not([type="radio"]),
+textarea,
+select {
+  color: #1f2937 !important;
+  background-color: #ffffff !important;
+  -webkit-text-fill-color: #1f2937;
+  caret-color: #111827;
+  opacity: 1;
+}
+
+/* Make placeholder text visible but visually secondary */
+input::placeholder,
+textarea::placeholder {
+  color: #64748b !important;
+  -webkit-text-fill-color: #64748b;
+  opacity: 1;
+}
+
+/* Ensure disabled fields remain readable */
+input:disabled,
+textarea:disabled,
+select:disabled {
+  color: #475569 !important;
+  background-color: #f1f5f9 !important;
+  -webkit-text-fill-color: #475569;
+  opacity: 1;
+}
+
+/* OCR extracted text and doctor review notes */
+.summary-box textarea,
+.doctor-card textarea,
+textarea {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+}
+
+/* Text displayed as read-only extracted content */
+details pre,
+.summary-box pre {
+  color: #1f2937 !important;
+  background-color: #f8fafc !important;
+  -webkit-text-fill-color: #1f2937;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Ensure text in the main application remains readable */
+body {
+  color: #16323f;
+}
